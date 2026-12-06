@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "devloop",
+  "version": "${version}",
+  "name": "Jinkra MC DevLoop",
+  "description": "开发期热重载与自动化测试适配层（需配合 devloop-agent 使用，仅限开发环境）",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.mcdevloop.fabric.DevLoopFabric"],
+    "client": ["dev.mcdevloop.fabric.DevLoopFabricClient"]
+  },
+  "mixins": ["devloop.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.21",
+    "fabric-api": "*"
+  }
+}
