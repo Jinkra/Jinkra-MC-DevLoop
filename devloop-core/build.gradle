@@ -1,0 +1,26 @@
+plugins {
+    id 'java'
+}
+
+// 探针以 Java 17 字节码发布，可同时用于 1.20.1 (Java 17) 与 1.21.x (Java 21)
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+}
+
+jar {
+    archiveBaseName = 'devloop-agent'
+    manifest {
+        attributes(
+            'Premain-Class': 'dev.mcdevloop.core.DevLoopAgent',
+            'Agent-Class': 'dev.mcdevloop.core.DevLoopAgent',
+            'Can-Redefine-Classes': 'true',
+            'Can-Retransform-Classes': 'true',
+            'Implementation-Title': 'Jinkra MC DevLoop Agent',
+            'Implementation-Version': project.version
+        )
+    }
+}

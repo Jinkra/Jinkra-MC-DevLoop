@@ -1,0 +1,6 @@
+{
+  "module": "example-fabric",
+  "loader": "fabric",
+  "runDirs": { "client": "run", "server": "run-server" },
+  "gametestReport": "build/gametest/junit.xml"
+}

@@ -1,0 +1,22 @@
+plugins {
+    id 'fabric-loom'
+}
+
+base { archivesName = 'example-fabric' }
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+
+    // DevLoop 适配模组（仅开发期运行时需要）
+    implementation project(path: ':devloop-fabric', configuration: 'namedElements')
+}
+
+// 一行接入 DevLoop：给 runClient / runServer 挂探针、Mixin agent、自动进测试世界，并新增 runGametest
+apply from: rootProject.file('gradle/devloop-fabric.gradle')

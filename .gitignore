@@ -1,0 +1,26 @@
+# 构建与运行产物
+.gradle/
+build/
+**/build/
+run/
+run-server/
+**/run/
+**/run-server/
+out/
+bin/
+
+# DevLoop 运行时会话（含随机令牌）
+.devloop/
+**/.devloop/
+
+# 本机配置（含本机路径）
+.mcp.json
+
+# IDE / 系统
+.idea/
+*.iml
+.vscode/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

@@ -1,0 +1,13 @@
+pluginManagement {
+    repositories {
+        maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'jinkra-mc-devloop'
+
+include 'devloop-core'
+include 'devloop-fabric'
+include 'example-fabric'

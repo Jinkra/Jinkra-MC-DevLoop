@@ -1,0 +1,74 @@
+// ============================================================================
+// Jinkra MC DevLoop —— Fabric (Loom) 接入脚本
+// 在模组的 build.gradle 末尾加一行：  apply from: '<路径>/devloop-fabric.gradle'
+//
+// 可在 gradle.properties 中配置：
+//   devloop.agentJar=<路径>   探针 jar（默认使用本仓库 :devloop-core 的构建产物）
+//   devloop.jbr=true          用 JetBrains Runtime 运行，开启增强热替换（可增删方法/字段/类）
+//   devloop.world=devloop     客户端启动后自动进入的测试存档名；设为 none 关闭
+//   devloop.port=25599        控制接口端口（被占用时自动换随机端口）
+//   devloop.mixinAgent=true   挂载 Mixin agent 以支持热改 Mixin（默认开启）
+//   devloop.background=true   后台启动：窗口不抢焦点、不锁鼠标（devloop start / 控制台启动时自动开启）
+// ============================================================================
+
+def agentProject = rootProject.findProject(':devloop-core')
+def agentJar = project.findProperty('devloop.agentJar') ? file(project.property('devloop.agentJar'))
+        : agentProject.layout.buildDirectory.file("libs/devloop-agent-${agentProject.version}.jar").get().asFile
+def useJbr = (project.findProperty('devloop.jbr') ?: 'false').toString().toBoolean()
+def useMixinAgent = (project.findProperty('devloop.mixinAgent') ?: 'true').toString().toBoolean()
+def worldName = (project.findProperty('devloop.world') ?: 'devloop').toString()
+def port = (project.findProperty('devloop.port') ?: '25599').toString()
+
+def devloopVmArgs = ["-javaagent:${agentJar.absolutePath}", "-Ddevloop.port=${port}"]
+if (useJbr) devloopVmArgs << '-XX:+AllowEnhancedClassRedefinition'
+// 让 /test 命令在开发环境可用，便于在运行中的游戏里跑 GameTest
+devloopVmArgs << '-Dfabric-api.gametest.command=true'
+
+loom {
+    runs {
+        client {
+            vmArgs devloopVmArgs
+            if (worldName != 'none') property 'devloop.autoWorld', worldName
+            if ((project.findProperty('devloop.background') ?: 'false').toString().toBoolean()) property 'devloop.background', 'true'
+        }
+        server {
+            vmArgs devloopVmArgs
+            runDir 'run-server'
+        }
+        // 无界面 GameTest：跑完全部测试后退出，结果写入 build/gametest/junit.xml
+        gametest {
+            server()
+            name 'Game Test'
+            vmArg '-Dfabric-api.gametest'
+            vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.file('gametest/junit.xml').get().asFile.absolutePath}"
+            runDir 'build/gametest'
+        }
+    }
+}
+
+// Mixin agent 的 jar 只能在执行期从运行时类路径里找（配置期解析会与 Loom 冲突）
+class MixinAgentArg implements CommandLineArgumentProvider {
+    @Internal FileCollection classpath
+    @Override Iterable<String> asArguments() {
+        def jar = classpath.files.find { it.name.startsWith('sponge-mixin') }
+        return jar ? ["-javaagent:${jar.absolutePath}".toString()] : []
+    }
+}
+
+tasks.matching { it.name in ['runClient', 'runServer'] }.configureEach { t ->
+    if (useMixinAgent) t.jvmArgumentProviders.add(new MixinAgentArg(classpath: configurations.runtimeClasspath))
+    if (agentProject != null && !project.hasProperty('devloop.agentJar')) t.dependsOn(agentProject.tasks.named('jar'))
+    if (useJbr) {
+        t.javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(21)
+            vendor = JvmVendorSpec.JETBRAINS
+        }
+    }
+}
+
+// devloop reload 调用的快速增量编译任务
+tasks.register('devloopBuild') {
+    group = 'devloop'
+    description = '增量编译类与资源（供 devloop reload 使用）'
+    dependsOn 'classes'
+}

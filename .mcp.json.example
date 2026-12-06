@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "jinkra-mc-devloop": {
+      "command": "python",
+      "args": ["tools/devloop_mcp.py", "--project", "."]
+    }
+  }
+}

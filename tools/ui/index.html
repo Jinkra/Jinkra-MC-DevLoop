@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jinkra MC DevLoop 控制台</title>
+<style>
+:root{
+  --bg:#0f1216;--panel:#161a20;--panel2:#1c2129;--line:#262c36;--text:#e6e9ee;--muted:#8a93a3;--faint:#5b6372;
+  --accent:#4fb477;--accent2:#3a9561;--blue:#5aa3e8;--warn:#e0a84a;--err:#e5615c;--violet:#a58cf0;
+  --radius:10px;--mono:"JetBrains Mono","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font:14px/1.5 "Microsoft YaHei UI","PingFang SC","Segoe UI",system-ui,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--line);background:var(--panel2);
+  border-radius:8px;padding:7px 14px;transition:background .15s,border-color .15s,opacity .15s}
+button:hover:not(:disabled){background:#252b35;border-color:#353d4a}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--accent2);border-color:var(--accent);color:#fff}
+button.primary:hover:not(:disabled){background:var(--accent)}
+button.danger:hover:not(:disabled){border-color:var(--err);color:var(--err)}
+input,select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;outline:none}
+input:focus{border-color:var(--blue)}
+.mono{font-family:var(--mono);font-size:12.5px}
+
+/* 顶栏 */
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;letter-spacing:.3px}
+.brand .cube{width:22px;height:22px;border-radius:5px;background:linear-gradient(135deg,#5fcf8a,#2f7d50);box-shadow:inset 0 -4px 0 rgba(0,0,0,.25)}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;font-size:13px;border:1px solid var(--line);background:var(--panel2);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.pill.on .dot{background:var(--accent);box-shadow:0 0 0 3px rgba(79,180,119,.2)}
+.pill.busy .dot{background:var(--warn);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.chips{display:flex;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:13px}
+.chip b{color:var(--text);font-weight:500}
+.spacer{flex:1}
+.hbtns{display:flex;gap:8px}
+
+/* 布局 */
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;padding:16px 20px;max-width:1500px;margin:0 auto}
+@media (max-width:1050px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
+.card h2{font-size:13px;font-weight:600;color:var(--muted);margin:0;padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;letter-spacing:.5px}
+.card h2 .spacer{flex:1}
+.pad{padding:16px}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+
+/* 重载卡片 */
+.reload-top{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.big{font-size:17px;font-weight:600;padding:14px 26px;border-radius:10px;display:flex;align-items:center;gap:10px}
+.big kbd{font:12px var(--mono);background:rgba(0,0,0,.25);border-radius:4px;padding:1px 6px;font-weight:400}
+.toggle{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.switch{width:40px;height:22px;border-radius:11px;background:var(--line);position:relative;transition:background .2s}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#cfd5de;transition:left .2s}
+.toggle.on .switch{background:var(--accent2)}
+.toggle.on .switch::after{left:21px;background:#fff}
+.toggle small{display:block;color:var(--muted);font-size:12px}
+.pipeline{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:18px}
+.stage{border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--panel2);position:relative}
+.stage .t{font-weight:600;display:flex;align-items:center;gap:7px}
+.stage .d{color:var(--muted);font-size:12px;margin-top:2px;min-height:18px}
+.stage .i{width:18px;height:18px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;background:var(--line);color:var(--muted);flex:none}
+.stage.running{border-color:var(--warn)} .stage.running .i{background:var(--warn);color:#000;animation:pulse 1s infinite}
+.stage.ok{border-color:rgba(79,180,119,.5)} .stage.ok .i{background:var(--accent);color:#fff}
+.stage.error{border-color:var(--err)} .stage.error .i{background:var(--err);color:#fff}
+.stage.skipped{opacity:.55}
+.result{margin-top:14px;display:none}
+.result.show{display:block}
+.banner{border-radius:9px;padding:11px 14px;display:flex;align-items:center;gap:12px;margin-top:10px}
+.banner.ok{background:rgba(79,180,119,.1);border:1px solid rgba(79,180,119,.35)}
+.banner.warn{background:rgba(224,168,74,.1);border:1px solid rgba(224,168,74,.4)}
+.banner.err{background:rgba(229,97,92,.1);border:1px solid rgba(229,97,92,.4)}
+.banner .msg{flex:1}
+.taglist{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.tag{font:12px var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:2px 8px}
+.errlist{margin:8px 0 0;padding:0;list-style:none;font:12.5px var(--mono)}
+.errlist li{padding:6px 10px;border-left:3px solid var(--err);background:rgba(229,97,92,.06);margin-top:6px;border-radius:0 6px 6px 0;word-break:break-all}
+.errlist li .loc{color:var(--blue)}
+
+/* 空状态 */
+.empty{padding:34px 24px;text-align:center}
+.empty h3{margin:0 0 6px;font-size:18px}
+.empty p{color:var(--muted);margin:0 auto 18px;max-width:520px}
+.empty .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+
+/* 标签页 */
+.tabs{display:flex;gap:2px;padding:6px 8px 0;border-bottom:1px solid var(--line)}
+.tab{border:none;background:none;border-radius:8px 8px 0 0;padding:9px 16px;color:var(--muted);border-bottom:2px solid transparent}
+.tab.on{color:var(--text);border-bottom-color:var(--accent)}
+.tab .n{font-size:11px;background:var(--err);color:#fff;border-radius:8px;padding:0 6px;margin-left:5px;display:none}
+.pane{display:none}
+.pane.on{display:block}
+.toolbar{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.toolbar input[type=text]{flex:1;min-width:160px}
+.check{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:13px;cursor:pointer}
+.logbox{height:420px;overflow:auto;padding:8px 12px;font:12px/1.55 var(--mono);white-space:pre-wrap;word-break:break-all}
+.logbox .l{padding:0 2px}
+.logbox .ERROR{color:#ff8a84}.logbox .WARN{color:#e8c37a}.logbox .ev{color:var(--violet)}.logbox .dl{color:#7fd3a1}
+.console-out{height:340px;overflow:auto;padding:10px 12px;font:12.5px/1.6 var(--mono)}
+.console-out .cmd{color:var(--blue);margin-top:8px}
+.console-out .out{color:var(--text);padding-left:14px}
+.console-out .bad{color:var(--err);padding-left:14px}
+.console-out .meta{color:var(--faint);padding-left:14px;font-size:11.5px}
+.console-in{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+.console-in input{flex:1;font-family:var(--mono)}
+.quick{display:flex;gap:6px;flex-wrap:wrap;padding:0 12px 10px}
+.quick button{font-size:12px;padding:3px 10px}
+.tests{padding:6px 12px 12px}
+.test{display:flex;gap:10px;align-items:flex-start;padding:8px 6px;border-bottom:1px solid var(--line)}
+.test .s{width:20px;flex:none;text-align:center}
+.test .nm{font-family:var(--mono);font-size:12.5px}
+.test .m{color:var(--err);font-size:12.5px}
+.shot{padding:12px;text-align:center}
+.shot img{max-width:100%;border-radius:8px;border:1px solid var(--line)}
+.hist .h{display:flex;gap:12px;padding:9px 14px;border-bottom:1px solid var(--line);align-items:center}
+.hist .h .tm{color:var(--faint);font-size:12px;width:62px;flex:none}
+.muted{color:var(--muted)}
+
+/* 动态 */
+.feed{max-height:520px;overflow:auto;padding:6px 0}
+.act{display:flex;gap:10px;padding:7px 16px;align-items:flex-start}
+.act .tm{color:var(--faint);font:11.5px var(--mono);width:56px;flex:none;padding-top:2px}
+.act .bar{width:3px;align-self:stretch;border-radius:2px;background:var(--line);flex:none}
+.act.success .bar{background:var(--accent)} .act.error .bar{background:var(--err)} .act.warn .bar{background:var(--warn)}
+.act .tx{flex:1;word-break:break-all}
+.act.muted .tx{color:var(--muted)}
+.src{font-size:11px;padding:0 6px;border-radius:5px;margin-right:6px;border:1px solid var(--line);color:var(--muted)}
+.src.agent{color:var(--violet);border-color:rgba(165,140,240,.4)}
+.src.watch{color:var(--blue);border-color:rgba(90,163,232,.4)}
+.src.game{color:var(--accent);border-color:rgba(79,180,119,.4)}
+
+/* 帮助 */
+.help ol{margin:0;padding-left:20px}
+.help li{margin-bottom:6px}
+.help table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+.help td{padding:5px 4px;border-top:1px solid var(--line);vertical-align:top}
+.help td:last-child{white-space:nowrap;text-align:right}
+.ok-c{color:var(--accent)}.warn-c{color:var(--warn)}.err-c{color:var(--err)}
+details summary{cursor:pointer;list-style:none}
+details summary::-webkit-details-marker{display:none}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px 16px;box-shadow:0 8px 30px rgba(0,0,0,.4);transform:translateY(120%);transition:transform .25s;max-width:420px;z-index:10}
+.toast.show{transform:none}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rot .7s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><div class="cube"></div>Jinkra MC DevLoop</div>
+  <span class="pill" id="statePill"><span class="dot"></span><span id="stateText">连接中…</span></span>
+  <div class="chips" id="chips"></div>
+  <div class="spacer"></div>
+  <div class="hbtns">
+    <button id="btnStart" class="primary">▶ 启动客户端</button>
+    <button id="btnRestart">↻ 重启</button>
+    <button id="btnStop" class="danger">■ 停止</button>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <!-- 未运行时的引导 -->
+    <section class="card" id="emptyCard" style="display:none">
+      <div class="empty">
+        <h3>游戏还没有运行</h3>
+        <p>点击「启动客户端」，DevLoop 会在后台启动带热重载能力的 Minecraft，并自动进入一个超平坦创造测试世界。之后你只管写代码、保存，这里会自动把修改载入游戏。</p>
+        <div class="row">
+          <button class="primary big" id="btnStart2">▶ 启动客户端</button>
+          <button class="big" id="btnTest2">🧪 只跑测试（不开游戏）</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 重载 -->
+    <section class="card">
+      <h2>热重载 <span class="spacer"></span><span id="lastReloadInfo" class="muted" style="font-weight:400"></span></h2>
+      <div class="pad">
+        <div class="reload-top">
+          <button class="primary big" id="btnReload">⚡ 立即重载 <kbd>R</kbd></button>
+          <div class="toggle" id="autoToggle">
+            <div class="switch"></div>
+            <div>保存即重载<small>在 IDE 里保存文件后自动编译并载入游戏</small></div>
+          </div>
+          <div class="spacer"></div>
+          <span id="pendingInfo" class="muted"></span>
+        </div>
+        <div class="pipeline">
+          <div class="stage" data-s="build"><div class="t"><span class="i">1</span>编译</div><div class="d">Gradle 增量编译</div></div>
+          <div class="stage" data-s="swap"><div class="t"><span class="i">2</span>替换类</div><div class="d">把新代码换进游戏</div></div>
+          <div class="stage" data-s="resources"><div class="t"><span class="i">3</span>资源</div><div class="d">贴图/模型/语言 · F3+T</div></div>
+          <div class="stage" data-s="data"><div class="t"><span class="i">4</span>数据</div><div class="d">配方/标签/战利品 · /reload</div></div>
+        </div>
+        <div class="result" id="result"></div>
+      </div>
+    </section>
+
+    <!-- 标签页 -->
+    <section class="card">
+      <div class="tabs">
+        <button class="tab on" data-t="logs">日志<span class="n" id="errCount"></span></button>
+        <button class="tab" data-t="console">命令控制台</button>
+        <button class="tab" data-t="tests">测试</button>
+        <button class="tab" data-t="shot">截图</button>
+        <button class="tab" data-t="hist">重载历史</button>
+      </div>
+
+      <div class="pane on" id="p-logs">
+        <div class="toolbar">
+          <input type="text" id="logFilter" placeholder="过滤日志（支持关键字，如 ERROR、你的模组名）">
+          <label class="check"><input type="checkbox" id="onlyProblems"> 只看警告/错误</label>
+          <label class="check"><input type="checkbox" id="autoScroll" checked> 自动滚动</label>
+          <button id="clearLogs">清空</button>
+        </div>
+        <div class="logbox" id="logbox"></div>
+      </div>
+
+      <div class="pane" id="p-console">
+        <div class="console-out" id="consoleOut"><div class="meta">在游戏服务器上以 OP 权限执行命令，单人游戏时 @s 就是你。↑↓ 翻历史。</div></div>
+        <div class="quick" id="quick"></div>
+        <div class="console-in">
+          <input id="cmdInput" placeholder="输入命令，例如 give @s diamond 64（不用写 /）" autocomplete="off">
+          <button class="primary" id="cmdRun">执行</button>
+        </div>
+      </div>
+
+      <div class="pane" id="p-tests">
+        <div class="toolbar">
+          <button class="primary" id="btnTest">🧪 运行全部 GameTest</button>
+          <span class="muted" id="testSummary">在独立的无界面服务器里运行，不影响正在玩的游戏</span>
+        </div>
+        <div class="tests" id="tests"></div>
+      </div>
+
+      <div class="pane" id="p-shot">
+        <div class="toolbar"><button class="primary" id="btnShot">📷 截一张游戏画面</button><span class="muted" id="shotPath"></span></div>
+        <div class="shot" id="shot"><div class="muted" style="padding:40px">还没有截图</div></div>
+      </div>
+
+      <div class="pane" id="p-hist"><div class="hist" id="hist"><div class="muted pad">还没有重载记录</div></div></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <h2>动态 <span class="spacer"></span><span class="muted" style="font-weight:400;font-size:12px">界面 · 保存 · 游戏 · Agent 的操作都会显示在这里</span></h2>
+      <div class="feed" id="feed"></div>
+    </section>
+
+    <section class="card help">
+      <details id="helpBox" open>
+        <summary><h2>怎么用？ <span class="spacer"></span><span class="muted" style="font-weight:400">点击收起</span></h2></summary>
+        <div class="pad">
+          <ol>
+            <li>点右上角 <b>启动客户端</b>，等它自动进入测试世界（第一次 1~3 分钟）。</li>
+            <li>在 IDEA 里照常改代码，<b>Ctrl+S 保存</b>。</li>
+            <li>上面 4 个步骤依次变绿 → 修改已经在游戏里生效，<b>不用重启</b>。</li>
+            <li>出现黄色「需要重启」时，点提示里的 <b>一键重启</b>，会自动回到原存档。</li>
+          </ol>
+          <table>
+            <tr><td>方法里面的代码</td><td class="ok-c">✔ 秒级生效</td></tr>
+            <tr><td>贴图、模型、语言文件</td><td class="ok-c">✔ 自动 F3+T</td></tr>
+            <tr><td>配方、标签、战利品表</td><td class="ok-c">✔ 自动 /reload</td></tr>
+            <tr><td>Mixin 方法体、新增类</td><td class="ok-c">✔</td></tr>
+            <tr><td>新增/删除方法、字段</td><td class="warn-c">需 JBR 或重启</td></tr>
+            <tr><td>注册新方块/物品/实体</td><td class="err-c">需重启</td></tr>
+          </table>
+          <p class="muted" style="margin:12px 0 0;font-size:12.5px">游戏里也可以输入 <code>/dev reload</code>。Agent 通过 MCP 做的操作同样会出现在「动态」里。</p>
+        </div>
+      </details>
+    </section>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => document.querySelectorAll(s);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fmtTime = t => new Date(t).toLocaleTimeString('zh-CN', {hour12:false});
+let state = {game:{running:false}, job:null, autoReload:true};
+let errCount = 0;
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
+    const j = await r.json();
+    if (j.ok === false && j.error) toast(j.error, true);
+    return j;
+  } catch (e) { toast('控制台后端未响应：' + e, true); return {ok:false}; }
+}
+function toast(msg, bad) {
+  const t = $('#toast'); t.textContent = msg; t.style.borderColor = bad ? 'var(--err)' : 'var(--line)';
+  t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 4000);
+}
+
+/* ---------- 状态渲染 ---------- */
+function renderStatus() {
+  const g = state.game || {}, game = g.game || {}, running = !!g.running, job = state.job;
+  const pill = $('#statePill'); pill.className = 'pill' + (job ? ' busy' : running ? ' on' : '');
+  let text = running ? (game.state === 'running' ? '运行中' : game.state === 'menu' ? '在主菜单' : '启动中') : '未运行';
+  if (job) text = job.label + '中…';
+  $('#stateText').textContent = text;
+
+  const chips = $('#chips'); chips.innerHTML = '';
+  const add = (k, v) => { if (v == null || v === '') return; const c = el('span', 'chip'); c.append(k + ' '); c.append(el('b', null, v)); chips.append(c); };
+  if (running) {
+    add('', (game.loader || state.loader || '') + ' ' + (game.mcVersion || ''));
+    add('世界', game.world);
+    if (game.players) add('玩家', game.players.join(', ') || '无');
+    add('TPS', game.tps);
+    if (game.client) add('FPS', game.client.fps);
+    const ag = g.agent || {};
+    add('热替换', ag.enhancedRedefinition ? '增强(JBR)' : '标准');
+  } else add('项目', state.module || '');
+
+  $('#emptyCard').style.display = running || (job && job.name !== 'reload') ? 'none' : '';
+  $('#btnStart').disabled = running || !!job;
+  $('#btnStop').disabled = !running;
+  $('#btnRestart').disabled = !running || !!job;
+  $('#btnReload').disabled = !!job;
+  $('#btnTest').disabled = !!job; $('#btnTest2').disabled = !!job; $('#btnStart2').disabled = !!job;
+  $('#btnShot').disabled = !running || !(game.client);
+  $('#btnReload').innerHTML = job && job.name === 'reload' ? '<span class="spin"></span> 重载中…' : '⚡ 立即重载 <kbd>R</kbd>';
+  $('#autoToggle').classList.toggle('on', !!state.autoReload);
+  $('#btnStart').innerHTML = job && (job.name === 'start' || job.name === 'restart') ? '<span class="spin"></span> 启动中…' : '▶ 启动客户端';
+}
+
+function setStage(name, st, ev) {
+  const s = document.querySelector(`.stage[data-s="${name}"]`); if (!s) return;
+  s.className = 'stage ' + st;
+  const icon = {running:'…', ok:'✓', error:'✕', skipped:'–'}[st] || '';
+  s.querySelector('.i').textContent = icon || s.querySelector('.i').textContent;
+  const d = s.querySelector('.d');
+  const base = {build:'Gradle 增量编译', swap:'把新代码换进游戏', resources:'贴图/模型/语言 · F3+T', data:'配方/标签/战利品 · /reload'}[name];
+  if (st === 'running') d.textContent = '进行中…';
+  else if (st === 'skipped') d.textContent = name === 'build' ? '已跳过' : '无变化，跳过';
+  else if (st === 'ok') {
+    let t = ev.millis != null ? (ev.millis >= 1000 ? (ev.millis/1000).toFixed(1) + 's' : ev.millis + 'ms') : '完成';
+    if (name === 'swap' && ev.redefined) t = `替换 ${ev.redefined.length} 个类 · ` + t;
+    d.textContent = t;
+  } else if (st === 'error') d.textContent = name === 'build' ? `${(ev.errors||[]).length || ''} 个编译错误` : (name === 'swap' ? '部分类无法替换' : '失败');
+  else d.textContent = base;
+}
+function resetStages() { ['build','swap','resources','data'].forEach((n,i) => { const s = document.querySelector(`.stage[data-s="${n}"]`); s.className = 'stage'; s.querySelector('.i').textContent = i+1; setStage(n, '', {}); }); }
+
+function renderResult(r) {
+  const box = $('#result'); box.innerHTML = ''; box.classList.add('show');
+  if (!r) { box.classList.remove('show'); return; }
+  const b = r.build || {}, rl = r.reload || {}, c = rl.classes || {};
+  if (b.ok === false) {
+    const ban = el('div', 'banner err'); ban.append(el('div', 'msg', '编译失败，游戏里的代码没有变化。修好下面的错误后保存即可。')); box.append(ban);
+    const ul = el('ul', 'errlist');
+    (b.errors.length ? b.errors : (b.output||[]).map(o => ({message:o}))).forEach(e => {
+      const li = el('li');
+      if (e.file) { li.append(el('span', 'loc', e.file.split(/[\\/]/).pop() + ':' + e.line)); li.append(' '); }
+      li.append(e.message); ul.append(li);
+    });
+    box.append(ul); return;
+  }
+  if (r.error && !rl.classes) { const ban = el('div', 'banner warn'); ban.append(el('div', 'msg', r.error)); box.append(ban); return; }
+  if (r.needsRestart) {
+    const ban = el('div', 'banner warn');
+    ban.append(el('div', 'msg', '有修改无法热替换（改了类结构，或者改了 Mixin 却没挂 agent），需要重启游戏才能生效。'));
+    const btn = el('button', 'primary', '↻ 一键重启'); btn.onclick = () => post('/api/restart'); ban.append(btn);
+    box.append(ban);
+    const ul = el('ul', 'errlist');
+    (c.failed||[]).forEach(f => { const li = el('li'); li.append(el('span','loc', f.class.split('.').pop())); li.append(' ' + f.reason); ul.append(li); });
+    box.append(ul);
+  } else if (r.ok) {
+    const n = (c.redefined||[]).length, res = (rl.changedResources||[]).length;
+    const ban = el('div', 'banner ok');
+    ban.append(el('div', 'msg', n || res ? `已生效：替换了 ${n} 个类${res ? `，${res} 个资源文件` : ''}。回到游戏里试试吧。` : '没有检测到需要替换的变化（代码可能已经是最新的）。'));
+    box.append(ban);
+  } else {
+    const ban = el('div', 'banner err'); ban.append(el('div', 'msg', '重载出错：' + (rl.error || r.error || (rl.resources||{}).error || (rl.data||{}).error || '未知错误'))); box.append(ban);
+  }
+  const tags = el('div', 'taglist');
+  (c.redefined||[]).slice(0, 30).forEach(n => tags.append(el('span', 'tag', n.split('.').pop())));
+  (rl.changedResources||[]).slice(0, 20).forEach(n => tags.append(el('span', 'tag', n)));
+  if (tags.childElementCount) box.append(tags);
+  const t = (b.millis||0) + (rl.millis||0);
+  $('#lastReloadInfo').textContent = `上次：${fmtTime(r.time || Date.now())} · ${(t/1000).toFixed(1)}s`;
+}
+
+function renderHistory(list) {
+  const h = $('#hist'); h.innerHTML = '';
+  if (!list || !list.length) { h.append(el('div', 'muted pad', '还没有重载记录')); return; }
+  list.forEach(r => {
+    const row = el('div', 'h');
+    row.append(el('span', 'tm', fmtTime(r.time)));
+    const ok = r.build && r.build.ok === false ? ['err-c','编译失败'] : r.needsRestart ? ['warn-c','需重启'] : r.ok ? ['ok-c','成功'] : ['err-c','失败'];
+    row.append(el('span', ok[0], ok[1]));
+    const c = (r.reload||{}).classes || {};
+    row.append(el('span', 'muted', `${r.trigger||''} · 替换 ${(c.redefined||[]).length} 个类 · ${(((r.build||{}).millis||0)+((r.reload||{}).millis||0))/1000}s`));
+    h.append(row);
+  });
+}
+
+function renderTests(t) {
+  const box = $('#tests'); box.innerHTML = '';
+  if (!t) return;
+  if (t.total == null) { box.append(el('div', 'err-c pad', t.error || '测试未能运行')); (t.output||[]).forEach(o => box.append(el('div','mono muted',o))); return; }
+  $('#testSummary').textContent = `${fmtTime(t.time)} · 共 ${t.total} 项，通过 ${t.passed}，失败 ${t.failed}`;
+  t.tests.forEach(x => {
+    const row = el('div', 'test');
+    row.append(el('span', 's ' + (x.passed ? 'ok-c' : 'err-c'), x.passed ? '✔' : '✕'));
+    const body = el('div'); body.append(el('div', 'nm', x.name)); if (!x.passed) body.append(el('div', 'm', x.message || '')); row.append(body);
+    box.append(row);
+  });
+}
+
+/* ---------- 动态 & 日志 ---------- */
+const SRC = {ui:'界面', watch:'保存', game:'游戏', agent:'Agent', cli:'命令行'};
+function addActivity(a) {
+  const feed = $('#feed');
+  const row = el('div', 'act ' + (a.level || 'info'));
+  row.append(el('span', 'tm', fmtTime(a.time)));
+  row.append(el('span', 'bar'));
+  const tx = el('span', 'tx');
+  if (a.source && a.source !== 'ui') tx.append(el('span', 'src ' + a.source, SRC[a.source] || a.source));
+  tx.append(a.text);
+  row.append(tx);
+  feed.prepend(row);
+  while (feed.childElementCount > 200) feed.lastChild.remove();
+}
+
+const logLines = [];
+function logClass(line) {
+  if (/\/(ERROR|FATAL)\]|Exception|^\s+at /.test(line)) return 'ERROR';
+  if (/\/WARN\]/.test(line)) return 'WARN';
+  if (/\[DevLoop\]/.test(line)) return 'dl';
+  return '';
+}
+function addLog(text, cls) {
+  logLines.push([text, cls]);
+  if (cls === 'ERROR' && !/^\s+at /.test(text)) { errCount++; const n = $('#errCount'); n.textContent = errCount; n.style.display = 'inline'; }
+  if (logLines.length > 4000) logLines.splice(0, 1000);
+  if (passes(text, cls)) appendLogDom(text, cls);
+}
+function passes(text, cls) {
+  const f = $('#logFilter').value.trim().toLowerCase();
+  if ($('#onlyProblems').checked && cls !== 'ERROR' && cls !== 'WARN') return false;
+  return !f || text.toLowerCase().includes(f);
+}
+function appendLogDom(text, cls) {
+  const box = $('#logbox');
+  box.append(el('div', 'l ' + cls, text));
+  while (box.childElementCount > 2500) box.firstChild.remove();
+  if ($('#autoScroll').checked) box.scrollTop = box.scrollHeight;
+}
+function rerenderLogs() { $('#logbox').innerHTML = ''; logLines.forEach(([t, c]) => { if (passes(t, c)) appendLogDom(t, c); }); }
+
+/* ---------- 事件流 ---------- */
+function connect() {
+  const es = new EventSource('/api/events');
+  es.onmessage = m => {
+    const e = JSON.parse(m.data);
+    switch (e.kind) {
+      case 'status': Object.assign(state, e.status); renderStatus(); break;
+      case 'activity': addActivity(e); break;
+      case 'job':
+        if (e.state === 'started') { state.job = {name:e.name, label:e.label}; if (e.name === 'reload') { resetStages(); $('#result').classList.remove('show'); } }
+        else { state.job = null; if (e.name === 'reload') { renderResult(e.result); refreshState(); } if (e.name === 'test') renderTests(e.result); }
+        renderStatus(); break;
+      case 'stage': setStage(e.stage, e.state, e); break;
+      case 'change': $('#pendingInfo').textContent = '检测到修改：' + e.files.slice(0,3).join('、') + (e.files.length > 3 ? ' 等' : ''); setTimeout(() => $('#pendingInfo').textContent = '', 4000); break;
+      case 'screenshot': showShot(e.path); break;
+      case 'command': if (e.source !== 'ui') printCmd(e.command, e.result); break;
+      case 'game': {
+        const g = e.entry;
+        if (g.type === 'log') addLog(g.line, logClass(g.line));
+        else addLog(`★ ${g.event} ${g.data ? JSON.stringify(g.data) : ''}`, 'ev');
+        break;
+      }
+    }
+  };
+  es.onerror = () => { $('#stateText').textContent = '控制台后端已断开'; };
+}
+
+async function refreshState() {
+  try {
+    const s = await (await fetch('/api/state')).json();
+    Object.assign(state, s); renderStatus(); renderHistory(s.reloads);
+    if (s.lastTest) renderTests(s.lastTest);
+    if (s.reloads && s.reloads[0] && !$('#result').classList.contains('show')) renderResult(s.reloads[0]);
+  } catch (e) {}
+}
+
+/* ---------- 控制台 ---------- */
+const QUICK = ['gamemode creative', 'time set day', 'weather clear', 'give @s diamond 64', 'kill @e[type=!player]', 'tp @s 0 -60 0', 'dev status'];
+const hist = JSON.parse(localStorage.getItem('dl.cmdHist') || '[]'); let hi = hist.length;
+QUICK.forEach(q => { const b = el('button', null, q); b.onclick = () => runCmd(q); $('#quick').append(b); });
+function printCmd(cmd, r) {
+  const out = $('#consoleOut');
+  out.append(el('div', 'cmd', '› /' + cmd));
+  if (!r.ok) out.append(el('div', 'bad', r.error || '失败'));
+  else {
+    (r.output || []).forEach(l => out.append(el('div', 'out', l)));
+    if (!(r.output||[]).length) out.append(el('div', 'meta', '（没有输出）'));
+    out.append(el('div', 'meta', `success=${r.success} · result=${r.result}`));
+  }
+  out.scrollTop = out.scrollHeight;
+}
+async function runCmd(cmd) {
+  cmd = cmd.trim().replace(/^\//, ''); if (!cmd) return;
+  hist.push(cmd); if (hist.length > 100) hist.shift(); hi = hist.length; localStorage.setItem('dl.cmdHist', JSON.stringify(hist));
+  const r = await post('/api/command', {command: cmd});
+  printCmd(cmd, r);
+}
+$('#cmdRun').onclick = () => { runCmd($('#cmdInput').value); $('#cmdInput').value = ''; };
+$('#cmdInput').onkeydown = e => {
+  if (e.key === 'Enter') { runCmd(e.target.value); e.target.value = ''; }
+  else if (e.key === 'ArrowUp') { hi = Math.max(0, hi - 1); e.target.value = hist[hi] || ''; e.preventDefault(); }
+  else if (e.key === 'ArrowDown') { hi = Math.min(hist.length, hi + 1); e.target.value = hist[hi] || ''; e.preventDefault(); }
+};
+
+/* ---------- 截图 ---------- */
+function showShot(path) {
+  const box = $('#shot'); box.innerHTML = '';
+  const img = new Image(); img.src = '/api/screenshot.png?t=' + Date.now(); box.append(img);
+  $('#shotPath').textContent = path;
+}
+
+/* ---------- 绑定 ---------- */
+$$('.tab').forEach(t => t.onclick = () => {
+  $$('.tab').forEach(x => x.classList.toggle('on', x === t));
+  $$('.pane').forEach(p => p.classList.toggle('on', p.id === 'p-' + t.dataset.t));
+  if (t.dataset.t === 'logs') { errCount = 0; $('#errCount').style.display = 'none'; }
+  if (t.dataset.t === 'console') $('#cmdInput').focus();
+});
+$('#btnStart').onclick = $('#btnStart2').onclick = () => post('/api/start', {target: 'client'});
+$('#btnStop').onclick = () => { if (confirm('确定关闭游戏？')) post('/api/stop'); };
+$('#btnRestart').onclick = () => post('/api/restart');
+$('#btnReload').onclick = () => post('/api/reload');
+$('#btnTest').onclick = $('#btnTest2').onclick = () => { post('/api/test'); $$('.tab')[2].click(); $('#tests').innerHTML = '<div class="muted pad"><span class="spin"></span> 正在运行（约 20~40 秒）…</div>'; };
+$('#btnShot').onclick = () => post('/api/screenshot');
+$('#autoToggle').onclick = () => post('/api/settings', {autoReload: !state.autoReload}).then(r => { if (r.ok) { state.autoReload = r.autoReload; renderStatus(); } });
+$('#logFilter').oninput = rerenderLogs; $('#onlyProblems').onchange = rerenderLogs;
+$('#clearLogs').onclick = () => { logLines.length = 0; $('#logbox').innerHTML = ''; errCount = 0; $('#errCount').style.display = 'none'; };
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'r' || e.key === 'R') { if (!$('#btnReload').disabled) $('#btnReload').click(); }
+});
+const helpBox = $('#helpBox');
+if (localStorage.getItem('dl.helpClosed')) helpBox.open = false;
+helpBox.ontoggle = () => helpBox.open ? localStorage.removeItem('dl.helpClosed') : localStorage.setItem('dl.helpClosed', '1');
+
+refreshState(); connect();
+</script>
+</body>
+</html>
