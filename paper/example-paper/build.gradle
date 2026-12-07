@@ -1,0 +1,19 @@
+plugins {
+    id 'xyz.jpenilla.run-paper'
+}
+
+base { archivesName = 'example-paper' }
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.11.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+// 一行接入 DevLoop：runServer 自动下载 Paper，带上 DevLoop 插件与探针
+ext.devloopAdapterJar = project(':devloop-paper').tasks.named('jar').flatMap { it.archiveFile }
+apply from: rootProject.file('../gradle/devloop-paper.gradle')

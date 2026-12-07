@@ -41,17 +41,53 @@ def find_project(start):
     raise SystemExit("找不到项目根目录（需要 devloop.json 或 gradlew）")
 
 
-def load_config(root):
+def load_raw_config(root):
     f = root / "devloop.json"
-    cfg = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+def list_targets(root):
+    raw = load_raw_config(root)
+    return list(raw.get("targets", {}).keys()) or ["default"], raw.get("default")
+
+
+def load_config(root, target=None):
+    """读取 devloop.json。多平台格式：{"default": "...", "targets": {名称: {dir, module, runDirs, test}}}。"""
+    raw = load_raw_config(root)
+    if "targets" in raw:
+        name = target or os.environ.get("DEVLOOP_TARGET") or raw.get("default") or next(iter(raw["targets"]))
+        if name not in raw["targets"]:
+            raise SystemExit(f"未知平台 {name!r}，可选：{', '.join(raw['targets'])}")
+        cfg = {k: v for k, v in raw.items() if k not in ("targets", "default")}
+        cfg.update(raw["targets"][name])
+        cfg["target"] = name
+    else:  # 旧的单平台格式
+        cfg = dict(raw)
+        cfg["target"] = "default"
+        cfg.setdefault("test", {"task": "runGametest", "report": cfg.get("gametestReport", "build/gametest/junit.xml")})
+    cfg.setdefault("dir", ".")
     cfg.setdefault("module", "")
     cfg.setdefault("runDirs", {"client": "run", "server": "run-server"})
-    cfg.setdefault("gametestReport", "build/gametest/junit.xml")
+    cfg.setdefault("test", {})
     return cfg
 
 
+def build_dir(root, cfg):
+    return (root / cfg["dir"]).resolve()
+
+
 def module_dir(root, cfg):
-    return root / cfg["module"] if cfg["module"] else root
+    b = build_dir(root, cfg)
+    return b / cfg["module"] if cfg["module"] else b
+
+
+def gradle_task(cfg, name):
+    return f":{cfg['module']}:{name}" if cfg["module"] else name
+
+
+def project_args(root, cfg):
+    """各平台是独立的 Gradle 构建，共用根目录的 gradlew，用 -p 指定。"""
+    return [] if cfg["dir"] in (".", "") else ["-p", str(build_dir(root, cfg))]
 
 
 def session_files(root, cfg):
@@ -148,8 +184,37 @@ def gradle_env(cfg):
     return env
 
 
-def run_gradle(root, tasks, extra=None, cfg=None):
-    cmd = gradle_cmd(root) + tasks + ["--console=plain", "-q"] + (extra or [])
+def proxy_args(cfg):
+    """Gradle 默认不走系统代理：读取 devloop.json 的 proxy 或 Windows 系统代理，转成 -D 参数。"""
+    proxy = (cfg or {}).get("proxy")
+    if proxy is None and IS_WIN:
+        try:
+            import winreg
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+            if winreg.QueryValueEx(k, "ProxyEnable")[0]:
+                proxy = winreg.QueryValueEx(k, "ProxyServer")[0]
+        except OSError:
+            proxy = None
+    if not proxy:
+        return []
+    if "=" in proxy:  # 形如 http=host:port;https=host:port
+        parts = dict(p.split("=", 1) for p in proxy.split(";") if "=" in p)
+        proxy = parts.get("https") or parts.get("http") or next(iter(parts.values()))
+    proxy = proxy.split("://")[-1]
+    host, _, port = proxy.rpartition(":")
+    if not host or not port.isdigit():
+        return []
+    args = []
+    for scheme in ("http", "https"):
+        # 不设 nonProxyHosts：其中的 | 会被 gradlew.bat 当作管道符；Java 默认本机地址不走代理
+        args += [f"-D{scheme}.proxyHost={host}", f"-D{scheme}.proxyPort={port}"]
+    return args
+
+
+def run_gradle(root, tasks, extra=None, cfg=None, quiet=True):
+    cfg = cfg or {"dir": "."}
+    cmd = gradle_cmd(root) + project_args(root, cfg) + tasks + ["--console=plain"] + (["-q"] if quiet else []) \
+        + proxy_args(cfg) + (extra or [])
     t0 = time.time()
     p = subprocess.run(cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env=gradle_env(cfg or {}))
@@ -161,9 +226,9 @@ def run_gradle(root, tasks, extra=None, cfg=None):
             e = {"file": m.group("file"), "line": int(m.group("line")), "message": m.group("msg")}
             if e not in errors:
                 errors.append(e)
-    tail = [l for l in out.splitlines() if l.strip()][-40:]
+    lines = [l for l in out.splitlines() if l.strip()]
     return {"ok": p.returncode == 0, "millis": int((time.time() - t0) * 1000), "errors": errors,
-            "output": tail if p.returncode != 0 else []}
+            "output": lines[-40:] if p.returncode != 0 else [], "_all": lines}
 
 
 # ----------------------------------------------------------------------------- 子命令
@@ -184,8 +249,8 @@ def cmd_status(a, root, cfg):
 def cmd_reload(a, root, cfg):
     result = {"ok": True}
     if not a.no_build:
-        task = f":{cfg['module']}:devloopBuild" if cfg["module"] else "devloopBuild"
-        b = run_gradle(root, [task], cfg=cfg)
+        b = run_gradle(root, [gradle_task(cfg, "devloopBuild")], cfg=cfg)
+        b.pop("_all", None)
         result["build"] = b
         if not b["ok"]:
             result["ok"] = False
@@ -264,30 +329,97 @@ def cmd_watch(a, root, cfg):
                 print_entry(json.loads(line[6:]), a.json)
 
 
-def cmd_test(a, root, cfg):
-    report = module_dir(root, cfg) / cfg["gametestReport"]
-    if report.exists():
-        report.unlink()
-    task = f":{cfg['module']}:runGametest" if cfg["module"] else "runGametest"
-    b = run_gradle(root, [task], cfg=cfg)
-    result = {"ok": b["ok"], "build": {k: b[k] for k in ("ok", "millis", "errors")}}
-    if not report.exists():
-        result["ok"] = False
-        result["error"] = "未生成测试报告（可能编译失败或服务器启动失败）"
-        result["output"] = b["output"]
-        return result
+GT_FAILED = re.compile(r"\]: (?:Test )?(?P<name>[\w.:/-]+) failed!? ?(?P<msg>.*)$")
+GT_TOTAL = re.compile(r"(\d+) GAME TESTS COMPLETE")
+GT_ALL_PASSED = re.compile(r"All (\d+) required tests passed")
+GT_SOME_FAILED = re.compile(r"(\d+) required tests failed")
+
+
+def parse_junit(files):
     tests = []
-    for tc in ET.parse(report).getroot().iter("testcase"):
-        item = {"name": tc.get("name"), "suite": tc.get("classname"), "time": float(tc.get("time") or 0)}
-        fail = tc.find("failure") if tc.find("failure") is not None else tc.find("error")
-        item["passed"] = fail is None
-        if fail is not None:
-            item["message"] = (fail.get("message") or fail.text or "").strip()
-        tests.append(item)
-    failed = [t for t in tests if not t["passed"]]
-    result.update({"ok": not failed and b["ok"], "total": len(tests), "passed": len(tests) - len(failed),
+    for f in files:
+        for tc in ET.parse(f).getroot().iter("testcase"):
+            item = {"name": tc.get("name"), "suite": tc.get("classname"), "time": float(tc.get("time") or 0)}
+            fail = tc.find("failure") if tc.find("failure") is not None else tc.find("error")
+            item["passed"] = fail is None
+            if fail is not None:
+                item["message"] = (fail.get("message") or fail.text or "").strip()[:2000]
+            tests.append(item)
+    return tests
+
+
+def parse_gametest_log(lines):
+    """没有 JUnit 报告时（NeoForge / Forge 的 GameTest 服务器）从日志里提取结果。"""
+    total = None
+    failed = []
+    for l in lines:
+        m = GT_TOTAL.search(l) or GT_ALL_PASSED.search(l)
+        if m:
+            total = int(m.group(1))
+        m = GT_FAILED.search(l)
+        if m and "required tests failed" not in l:
+            failed.append({"name": m.group("name"), "passed": False, "message": m.group("msg").strip()})
+    if total is None:
+        return None
+    tests = list(failed)
+    for i in range(max(0, total - len(failed))):
+        tests.append({"name": f"（通过的测试 #{i + 1}）", "passed": True})
+    return tests
+
+
+def cmd_test(a, root, cfg):
+    t = cfg.get("test") or {}
+    if not t.get("task"):
+        return {"ok": False, "error": f"平台 {cfg['target']} 未配置测试任务"}
+    mdir = module_dir(root, cfg)
+    report = mdir / t["report"] if t.get("report") else None
+    junit_dir = mdir / t["junitDir"] if t.get("junitDir") else None
+    if report and report.exists():
+        report.unlink()
+    if junit_dir and junit_dir.is_dir():
+        for f in junit_dir.glob("*.xml"):
+            f.unlink()
+    b = run_gradle(root, [gradle_task(cfg, t["task"])], cfg=cfg, quiet=False)
+    lines = b.pop("_all", [])
+    result = {"ok": b["ok"], "build": {k: b[k] for k in ("ok", "millis", "errors")}}
+    tests = None
+    if report and report.exists():
+        tests = parse_junit([report])
+    elif junit_dir and junit_dir.is_dir() and any(junit_dir.glob("*.xml")):
+        tests = parse_junit(sorted(junit_dir.glob("*.xml")))
+    else:
+        tests = parse_gametest_log(lines)
+    if tests is None:
+        result["ok"] = False
+        result["error"] = "未得到测试结果（可能编译失败或测试服务器启动失败）"
+        result["output"] = lines[-40:]
+        return result
+    failed = [x for x in tests if not x["passed"]]
+    result.update({"ok": not failed, "total": len(tests), "passed": len(tests) - len(failed),
                    "failed": len(failed), "tests": tests})
+    if failed and not b["ok"]:
+        result["output"] = lines[-20:]
     return result
+
+
+def cmd_targets(a, root, cfg):
+    names, default = list_targets(root)
+    raw = load_raw_config(root).get("targets", {})
+    return {"ok": True, "default": default, "current": cfg["target"],
+            "targets": [{"name": n, "sides": list((raw.get(n) or {}).get("runDirs", {}).keys()),
+                         "dir": (raw.get(n) or {}).get("dir", ".")} for n in names]}
+
+
+def eula_marker(root):
+    return root / ".devloop" / "eula-accepted"
+
+
+def cmd_accept_eula(a, root, cfg):
+    """记录用户已同意 Minecraft EULA（仅本机，已被 gitignore）。之后启动开发服务端会自动写入 eula=true。"""
+    m = eula_marker(root)
+    m.parent.mkdir(parents=True, exist_ok=True)
+    m.write_text(f"accepted {time.strftime('%Y-%m-%d %H:%M:%S')}\nhttps://aka.ms/MinecraftEULA\n", encoding="utf-8")
+    return {"ok": True, "message": "已记录同意 Minecraft EULA（仅本机）"}
 
 
 def cmd_screenshot(a, root, cfg):
@@ -306,12 +438,23 @@ class _WmiProc:
         self.returncode = None
 
     def poll(self):
-        p = subprocess.run(["tasklist", "/FI", f"PID eq {self.pid}", "/NH"], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace")
-        if str(self.pid) in (p.stdout or ""):
-            return None
-        self.returncode = -1
-        return -1
+        """用 Windows API 查询进程是否仍在运行（比 tasklist 可靠）。"""
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, self.pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            self.returncode = -1
+            return -1
+        try:
+            code = ctypes.c_ulong()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return None  # 查询失败时不判定为退出
+            if code.value == 259:  # STILL_ACTIVE
+                return None
+            self.returncode = code.value
+            return code.value
+        finally:
+            k32.CloseHandle(h)
 
 
 def launch_detached(cmd, root, log, env):
@@ -348,14 +491,25 @@ def cmd_start(a, root, cfg):
             return {"ok": True, "alreadyRunning": True, "side": side, "port": existing["port"]}
         except NotRunning:
             pass
+    if side not in cfg["runDirs"]:
+        return {"ok": False, "error": f"平台 {cfg['target']} 不支持启动{'客户端' if side == 'client' else '服务端'}"}
     run_dir = module_dir(root, cfg) / cfg["runDirs"][side]
+    if side == "server":
+        eula = run_dir / "eula.txt"
+        if not (eula.exists() and "eula=true" in eula.read_text(encoding="utf-8", errors="replace")):
+            if not eula_marker(root).exists():
+                return {"ok": False, "needsEula": True,
+                        "error": "启动服务端前需要同意 Minecraft EULA（https://aka.ms/MinecraftEULA）。"
+                                 "同意后执行: devloop accept-eula"}
+            run_dir.mkdir(parents=True, exist_ok=True)
+            eula.write_text("# 由 Jinkra MC DevLoop 按用户的同意写入\neula=true\n", encoding="utf-8")
     (run_dir / ".devloop").mkdir(parents=True, exist_ok=True)
     sess = run_dir / ".devloop" / "session.json"
     if sess.exists():
         sess.unlink()
     log = run_dir / ".devloop" / "launch.log"
-    task = (f":{cfg['module']}:" if cfg["module"] else "") + ("runClient" if side == "client" else "runServer")
-    cmd = gradle_cmd(root) + [task, "--console=plain"]
+    task = gradle_task(cfg, "runClient" if side == "client" else "runServer")
+    cmd = gradle_cmd(root) + project_args(root, cfg) + [task, "--console=plain"] + proxy_args(cfg)
     if side == "client" and not getattr(a, "foreground", False):
         cmd.append("-Pdevloop.background=true")  # 窗口不抢焦点、不锁鼠标
     proc = launch_detached(cmd, root, log, gradle_env(cfg))
@@ -491,6 +645,7 @@ def main(argv=None):
     ap.add_argument("--project", default=os.getcwd(), help="项目目录（默认当前目录向上查找 devloop.json）")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     ap.add_argument("--side", choices=["client", "server"], help="有多个实例时指定连接哪个")
+    ap.add_argument("--target", dest="platform", help="平台：fabric / neoforge / forge / paper（默认见 devloop.json）")
     ap.add_argument("--args-b64", help=argparse.SUPPRESS)  # 远程调用时用 base64 传参，避免 shell 转义问题
     sub = ap.add_subparsers(dest="name", required=True)
 
@@ -520,6 +675,8 @@ def main(argv=None):
     sub.add_parser("test", help="运行无界面 GameTest 并返回结果")
     sub.add_parser("screenshot", help="客户端截图")
     sub.add_parser("stop", help="关闭游戏")
+    sub.add_parser("targets", help="列出可用平台")
+    sub.add_parser("accept-eula", help="记录你已同意 Minecraft EULA（启动开发服务端需要）")
 
     p = sub.add_parser("start", help="后台启动游戏")
     p.add_argument("target", choices=["client", "server"])
@@ -531,8 +688,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     root = find_project(a.project)
-    cfg = load_config(root)
-    fn = globals()["cmd_" + a.name]
+    cfg = load_config(root, a.platform)
+    fn = globals()["cmd_" + a.name.replace("-", "_")]
     report = a.name in REPORTED
     if report:
         ui_report(root, describe_start(a))

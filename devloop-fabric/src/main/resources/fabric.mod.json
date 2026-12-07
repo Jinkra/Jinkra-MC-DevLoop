@@ -4,6 +4,7 @@
   "version": "${version}",
   "name": "Jinkra MC DevLoop",
   "description": "开发期热重载与自动化测试适配层（需配合 devloop-agent 使用，仅限开发环境）",
+  "license": "MIT",
   "environment": "*",
   "entrypoints": {
     "main": ["dev.mcdevloop.fabric.DevLoopFabric"],

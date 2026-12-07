@@ -74,6 +74,10 @@ class App:
     def __init__(self, root):
         self.root = root
         self.cfg = dl.load_config(root)
+        names, _ = dl.list_targets(root)
+        raw = dl.load_raw_config(root).get("targets", {})
+        self.targets = [{"name": n, "sides": list((raw.get(n) or {}).get("runDirs", {"client": 1, "server": 1}).keys())}
+                        for n in names]
         self.hub = Hub()
         self.job_lock = threading.Lock()
         self.job = None            # 当前任务 {name, started, stage}
@@ -139,8 +143,8 @@ class App:
             result = {"ok": True, "trigger": trigger, "time": int(time.time() * 1000)}
             if build:
                 self.stage("build", "running")
-                task = f":{self.cfg['module']}:devloopBuild" if self.cfg["module"] else "devloopBuild"
-                b = dl.run_gradle(self.root, [task], cfg=self.cfg)
+                b = dl.run_gradle(self.root, [dl.gradle_task(self.cfg, "devloopBuild")], cfg=self.cfg)
+                b.pop("_all", None)
                 result["build"] = b
                 self.stage("build", "ok" if b["ok"] else "error", millis=b["millis"], errors=b["errors"])
                 if not b["ok"]:
@@ -189,7 +193,33 @@ class App:
 
         return self.run_job("reload", "重载", fn)
 
-    def do_start(self, target):
+    def set_target(self, name):
+        if self.job:
+            return {"ok": False, "error": "有任务正在执行，请稍后再切换平台"}
+        try:
+            cfg = dl.load_config(self.root, name)
+        except SystemExit as e:
+            return {"ok": False, "error": str(e)}
+        self.cfg = cfg
+        self.status_cache = {"running": False}
+        self.last_test = None
+        self.pending_change = None
+        self.hub.activity(f"切换到平台：{name}")
+        self.hub.push("status", status=self.snapshot())
+        return {"ok": True, "target": name}
+
+    def default_side(self):
+        sides = list(self.cfg["runDirs"].keys())
+        return "client" if "client" in sides else sides[0]
+
+    def do_start(self, target=None):
+        target = target or self.default_side()
+        if target == "server" and not dl.eula_marker(self.root).exists():
+            eula = dl.module_dir(self.root, self.cfg) / self.cfg["runDirs"].get("server", "run") / "eula.txt"
+            if not (eula.exists() and "eula=true" in eula.read_text(encoding="utf-8", errors="replace")):
+                return {"ok": False, "needsEula": True,
+                        "error": "启动服务端需要先同意 Minecraft EULA（https://aka.ms/MinecraftEULA）"}
+
         def fn():
             self.hub.activity(f"正在启动{'客户端' if target == 'client' else '服务端'}（首次约 1~3 分钟）…")
             r = dl.cmd_start(self.ns(target=target, wait=True, until_world=(target == "client"), timeout=900),
@@ -219,7 +249,7 @@ class App:
         return r
 
     def do_restart(self):
-        side = (dl.load_session(self.root, self.cfg) or {}).get("side", "client")
+        side = (dl.load_session(self.root, self.cfg) or {}).get("side", self.default_side())
 
         def fn():
             self.hub.activity("重启游戏：先关闭…")
@@ -286,7 +316,8 @@ class App:
     def snapshot(self):
         return {"game": self.status_cache, "job": self.job and {k: self.job[k] for k in ("name", "label", "stage")},
                 "autoReload": self.auto_reload, "project": str(self.root), "module": self.cfg["module"],
-                "loader": self.cfg.get("loader")}
+                "target": self.cfg["target"], "targets": self.targets, "sides": list(self.cfg["runDirs"].keys()),
+                "eulaAccepted": dl.eula_marker(self.root).exists()}
 
     # ---- 后台线程：转发游戏的日志/事件流
     def game_stream_loop(self):
@@ -338,6 +369,10 @@ class App:
         snap = self.scan(src)
         while True:
             time.sleep(0.7)
+            if self.module_dir() / "src" != src:  # 切换了平台
+                src = self.module_dir() / "src"
+                snap = self.scan(src)
+                continue
             now = self.scan(src)
             if now != snap:
                 changed = [k for k in set(now) | set(snap) if now.get(k) != snap.get(k)]
@@ -426,7 +461,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/reload":
                 return self.send_json(app.do_reload(build=b.get("build", True)))
             if path == "/api/start":
-                return self.send_json(app.do_start(b.get("target", "client")))
+                return self.send_json(app.do_start(b.get("side")))
+            if path == "/api/target":
+                return self.send_json(app.set_target(b.get("target")))
+            if path == "/api/accept-eula":
+                r = dl.cmd_accept_eula(None, app.root, app.cfg)
+                app.hub.activity("已记录：你同意了 Minecraft EULA（仅本机）", level="success")
+                return self.send_json(r)
             if path == "/api/stop":
                 return self.send_json(app.do_stop())
             if path == "/api/restart":

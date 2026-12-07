@@ -1,0 +1,26 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "devloop"
+version = "${version}"
+displayName = "Jinkra MC DevLoop"
+description = '''开发期热重载与自动化测试适配层（需配合 devloop-agent 使用，仅限开发环境）'''
+
+[[mixins]]
+config = "devloop.mixins.json"
+
+[[dependencies.devloop]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.devloop]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1,1.22)"
+ordering = "NONE"
+side = "BOTH"

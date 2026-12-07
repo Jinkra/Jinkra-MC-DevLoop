@@ -1,0 +1,2 @@
+// 允许 neoforge/、forge/、paper/ 等独立构建通过 includeBuild('../devloop-core') 复用探针
+rootProject.name = 'devloop-core'

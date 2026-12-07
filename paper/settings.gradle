@@ -1,0 +1,12 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = 'jinkra-mc-devloop-paper'
+
+includeBuild('../devloop-core')
+
+include 'devloop-paper'
+include 'example-paper'

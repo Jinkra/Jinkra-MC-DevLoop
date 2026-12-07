@@ -1,0 +1,31 @@
+plugins {
+    id 'java'
+    id 'net.minecraftforge.gradle'
+}
+
+base { archivesName = 'example-forge' }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+
+// Forge 1.21 要求类与资源在同一目录（与官方 MDK 相同的做法）
+sourceSets.each {
+    def dir = layout.buildDirectory.dir("sourcesSets/$it.name")
+    it.output.resourcesDir = dir
+    it.java.destinationDirectory = dir
+}
+
+evaluationDependsOn(':devloop-forge')
+
+minecraft {
+    mappings channel: 'official', version: minecraft_version
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    // DevLoop 适配模组（仅开发期需要）
+    // DevLoop 适配模组（仅开发期需要）：Forge 1.21 从运行时类路径发现带 mods.toml 的 jar
+    implementation project(':devloop-forge')
+}
+
+// 一行接入 DevLoop：生成 client / server / gameTestServer 运行配置并挂探针
+ext.devloopModId = 'example'
+apply from: rootProject.file('../gradle/devloop-forge.gradle')

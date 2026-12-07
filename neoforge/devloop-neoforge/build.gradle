@@ -1,0 +1,22 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev'
+}
+
+base { archivesName = 'devloop-neoforge' }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+
+// 与加载器无关的公共适配代码
+sourceSets.main {
+    java.srcDir rootProject.file('../adapter-common/src/main/java')
+    resources.srcDir rootProject.file('../adapter-common/src/main/resources')
+}
+
+neoForge {
+    version = neo_version
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('META-INF/neoforge.mods.toml') { expand version: project.version }
+}

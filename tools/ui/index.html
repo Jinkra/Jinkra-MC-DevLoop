@@ -36,6 +36,7 @@ header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:
 .chips{display:flex;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:13px}
 .chip b{color:var(--text);font-weight:500}
 .spacer{flex:1}
+#targetSel{padding:5px 10px;font-weight:600;background:var(--panel2)}
 .hbtns{display:flex;gap:8px}
 
 /* 布局 */
@@ -149,6 +150,7 @@ details summary::-webkit-details-marker{display:none}
 <body>
 <header>
   <div class="brand"><div class="cube"></div>Jinkra MC DevLoop</div>
+  <select id="targetSel" title="切换平台"></select>
   <span class="pill" id="statePill"><span class="dot"></span><span id="stateText">连接中…</span></span>
   <div class="chips" id="chips"></div>
   <div class="spacer"></div>
@@ -165,7 +167,7 @@ details summary::-webkit-details-marker{display:none}
     <section class="card" id="emptyCard" style="display:none">
       <div class="empty">
         <h3>游戏还没有运行</h3>
-        <p>点击「启动客户端」，DevLoop 会在后台启动带热重载能力的 Minecraft，并自动进入一个超平坦创造测试世界。之后你只管写代码、保存，这里会自动把修改载入游戏。</p>
+        <p>左上角选择平台（Fabric / NeoForge / Forge / Paper），点击启动。DevLoop 会在后台启动带热重载能力的游戏（不抢鼠标），客户端会自动进入超平坦创造测试世界。之后你只管写代码、保存，这里会自动把修改载入游戏。</p>
         <div class="row">
           <button class="primary big" id="btnStart2">▶ 启动客户端</button>
           <button class="big" id="btnTest2">🧪 只跑测试（不开游戏）</button>
@@ -253,7 +255,7 @@ details summary::-webkit-details-marker{display:none}
         <summary><h2>怎么用？ <span class="spacer"></span><span class="muted" style="font-weight:400">点击收起</span></h2></summary>
         <div class="pad">
           <ol>
-            <li>点右上角 <b>启动客户端</b>，等它自动进入测试世界（第一次 1~3 分钟）。</li>
+            <li>左上角选平台，点右上角 <b>启动</b>，客户端会自动进入测试世界（第一次 1~3 分钟）。</li>
             <li>在 IDEA 里照常改代码，<b>Ctrl+S 保存</b>。</li>
             <li>上面 4 个步骤依次变绿 → 修改已经在游戏里生效，<b>不用重启</b>。</li>
             <li>出现黄色「需要重启」时，点提示里的 <b>一键重启</b>，会自动回到原存档。</li>
@@ -286,7 +288,7 @@ async function post(path, body) {
   try {
     const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
     const j = await r.json();
-    if (j.ok === false && j.error) toast(j.error, true);
+    if (j.ok === false && j.error && !j.needsEula) toast(j.error, true);
     return j;
   } catch (e) { toast('控制台后端未响应：' + e, true); return {ok:false}; }
 }
@@ -322,9 +324,21 @@ function renderStatus() {
   $('#btnReload').disabled = !!job;
   $('#btnTest').disabled = !!job; $('#btnTest2').disabled = !!job; $('#btnStart2').disabled = !!job;
   $('#btnShot').disabled = !running || !(game.client);
+  $('#btnShot').title = game.client ? '' : '服务端没有画面可截';
   $('#btnReload').innerHTML = job && job.name === 'reload' ? '<span class="spin"></span> 重载中…' : '⚡ 立即重载 <kbd>R</kbd>';
   $('#autoToggle').classList.toggle('on', !!state.autoReload);
-  $('#btnStart').innerHTML = job && (job.name === 'start' || job.name === 'restart') ? '<span class="spin"></span> 启动中…' : '▶ 启动客户端';
+  const sideLabel = (state.sides || ['client']).includes('client') ? '客户端' : '服务端';
+  $('#btnStart').innerHTML = job && (job.name === 'start' || job.name === 'restart') ? '<span class="spin"></span> 启动中…' : '▶ 启动' + sideLabel;
+  $('#btnStart2').innerHTML = '▶ 启动' + sideLabel;
+  const sel = $('#targetSel');
+  if (state.targets && sel.options.length !== state.targets.length) {
+    sel.innerHTML = '';
+    const names = {fabric:'Fabric', neoforge:'NeoForge', forge:'Forge', paper:'Paper 插件'};
+    state.targets.forEach(t => { const o = el('option', null, names[t.name] || t.name); o.value = t.name; sel.append(o); });
+  }
+  if (state.target) sel.value = state.target;
+  sel.disabled = !!job || running;
+  sel.title = running ? '先停止游戏再切换平台' : '切换平台';
 }
 
 function setStage(name, st, ev) {
@@ -530,7 +544,17 @@ $$('.tab').forEach(t => t.onclick = () => {
   if (t.dataset.t === 'logs') { errCount = 0; $('#errCount').style.display = 'none'; }
   if (t.dataset.t === 'console') $('#cmdInput').focus();
 });
-$('#btnStart').onclick = $('#btnStart2').onclick = () => post('/api/start', {target: 'client'});
+async function startGame() {
+  let r = await post('/api/start', {});
+  if (r.needsEula) {
+    if (confirm('启动服务端需要同意 Minecraft 最终用户许可协议（EULA）：\nhttps://aka.ms/MinecraftEULA\n\n点击“确定”表示你已阅读并同意（只记录在本机）。')) {
+      await post('/api/accept-eula');
+      await post('/api/start', {});
+    }
+  }
+}
+$('#btnStart').onclick = $('#btnStart2').onclick = startGame;
+$('#targetSel').onchange = e => post('/api/target', {target: e.target.value}).then(r => { if (r.ok) { state.target = r.target; refreshState(); $('#logbox').innerHTML=''; logLines.length=0; } else refreshState(); });
 $('#btnStop').onclick = () => { if (confirm('确定关闭游戏？')) post('/api/stop'); };
 $('#btnRestart').onclick = () => post('/api/restart');
 $('#btnReload').onclick = () => post('/api/reload');

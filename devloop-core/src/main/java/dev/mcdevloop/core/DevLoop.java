@@ -96,7 +96,7 @@ public final class DevLoop {
         for (Path root : resourceRoots) {
             if (!Files.isDirectory(root)) continue;
             try (Stream<Path> s = Files.walk(root)) {
-                s.filter(Files::isRegularFile).forEach(p -> {
+                s.filter(Files::isRegularFile).filter(p -> !p.toString().endsWith(".class")).forEach(p -> {
                     try {
                         CRC32 c = new CRC32();
                         c.update(Files.readAllBytes(p));

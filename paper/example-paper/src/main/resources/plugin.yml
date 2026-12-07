@@ -1,0 +1,8 @@
+name: Example
+version: '1.0.0'
+main: dev.mcdevloop.example.ExamplePlugin
+api-version: '1.21'
+description: 用于验证 Jinkra MC DevLoop 热重载的示例插件
+commands:
+  example:
+    description: 输出 Greeting.message()

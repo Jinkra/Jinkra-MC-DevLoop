@@ -1,0 +1,14 @@
+name: DevLoop
+version: '${version}'
+main: dev.mcdevloop.paper.DevLoopPaper
+api-version: '1.21'
+description: Jinkra MC DevLoop 开发期热重载与自动化测试适配层（需配合 devloop-agent，仅限开发环境）
+author: Jinkra
+commands:
+  dev:
+    description: DevLoop 热重载（/dev reload）与状态（/dev status）
+    usage: /dev <reload|status>
+    permission: devloop.use
+permissions:
+  devloop.use:
+    default: op

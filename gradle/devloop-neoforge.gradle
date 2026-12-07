@@ -1,0 +1,62 @@
+// ============================================================================
+// Jinkra MC DevLoop —— NeoForge (ModDevGradle) 接入脚本
+// 在模组的 build.gradle 末尾：  ext.devloopModId = '<你的 modid>'
+//                              apply from: '<路径>/devloop-neoforge.gradle'
+// 可在 gradle.properties 中配置：devloop.agentJar、devloop.jbr、devloop.world、devloop.port、devloop.background
+// ============================================================================
+
+def coreDir = new File(rootProject.projectDir, '../devloop-core')
+def agentJar = project.findProperty('devloop.agentJar') ? file(project.property('devloop.agentJar'))
+        : new File(coreDir, "build/libs/devloop-agent-${rootProject.findProperty('devloop_version') ?: '0.1.0'}.jar")
+def useJbr = (project.findProperty('devloop.jbr') ?: 'false').toString().toBoolean()
+def background = (project.findProperty('devloop.background') ?: 'false').toString().toBoolean()
+def worldName = (project.findProperty('devloop.world') ?: 'devloop').toString()
+def port = (project.findProperty('devloop.port') ?: '25599').toString()
+def modId = project.findProperty('devloopModId') ?: project.name
+
+// 热替换监视本模组的类与资源输出目录
+def watchDirs = [file('build/classes/java/main'), file('build/resources/main')]*.absolutePath.join(File.pathSeparator)
+def agentArgs = ["-javaagent:${agentJar.absolutePath}", "-Ddevloop.port=${port}", "-Ddevloop.watch=${watchDirs}"]
+if (useJbr) agentArgs << '-XX:+AllowEnhancedClassRedefinition'
+
+neoForge {
+    runs {
+        client {
+            client()
+            gameDirectory = project.file('run')
+            jvmArguments.addAll(agentArgs)
+            if (worldName != 'none') systemProperty 'devloop.autoWorld', worldName
+            if (background) systemProperty 'devloop.background', 'true'
+            systemProperty 'neoforge.enabledGameTestNamespaces', modId
+        }
+        server {
+            server()
+            gameDirectory = project.file('run-server')
+            programArgument '--nogui'
+            jvmArguments.addAll(agentArgs)
+            systemProperty 'neoforge.enabledGameTestNamespaces', modId
+        }
+        // 无界面 GameTest：跑完全部测试后退出
+        gameTestServer {
+            type = 'gameTestServer'
+            gameDirectory = project.file('build/gametest')
+            systemProperty 'neoforge.enabledGameTestNamespaces', modId
+        }
+    }
+}
+
+tasks.matching { it.name in ['runClient', 'runServer'] }.configureEach { t ->
+    if (coreDir.isDirectory() && !project.hasProperty('devloop.agentJar')) t.dependsOn(gradle.includedBuild('devloop-core').task(':jar'))
+    if (useJbr) {
+        t.javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(21)
+            vendor = JvmVendorSpec.JETBRAINS
+        }
+    }
+}
+
+tasks.register('devloopBuild') {
+    group = 'devloop'
+    description = '增量编译类与资源（供 devloop reload 使用）'
+    dependsOn 'classes'
+}
