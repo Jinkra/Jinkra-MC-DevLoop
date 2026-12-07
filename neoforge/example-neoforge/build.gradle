@@ -1,0 +1,26 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev'
+}
+
+base { archivesName = 'example-neoforge' }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+
+evaluationDependsOn(':devloop-neoforge')
+
+dependencies {
+    // DevLoop 适配模组（仅开发期需要）
+    implementation project(':devloop-neoforge')
+}
+
+neoForge {
+    version = neo_version
+    mods {
+        example { sourceSet sourceSets.main }
+        devloop { sourceSet project(':devloop-neoforge').sourceSets.main }
+    }
+}
+
+// 一行接入 DevLoop：runClient / runServer 挂探针，新增 runGameTestServer、devloopBuild
+ext.devloopModId = 'example'
+apply from: rootProject.file('../gradle/devloop-neoforge.gradle')

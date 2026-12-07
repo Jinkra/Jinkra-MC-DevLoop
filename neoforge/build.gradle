@@ -1,0 +1,9 @@
+plugins {
+    id 'net.neoforged.moddev' version "${moddev_version}" apply false
+}
+
+subprojects {
+    group = 'dev.mcdevloop'
+    version = rootProject.property('devloop_version')
+    tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+}

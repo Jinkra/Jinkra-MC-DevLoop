@@ -1,0 +1,71 @@
+// ============================================================================
+// Jinkra MC DevLoop —— Paper (run-paper) 接入脚本
+// 插件的 build.gradle 中应用 run-paper 插件，并在末尾：
+//     ext.devloopAdapterJar = file('<路径>/devloop-paper-0.1.0.jar')   // 或另一个项目的 jar 任务产物
+//     apply from: '<路径>/devloop-paper.gradle'
+// 可在 gradle.properties 中配置：devloop.agentJar、devloop.jbr、devloop.port、devloop.mcVersion
+// ============================================================================
+
+def coreDir = new File(rootProject.projectDir, '../devloop-core')
+def agentJar = project.findProperty('devloop.agentJar') ? file(project.property('devloop.agentJar'))
+        : new File(coreDir, "build/libs/devloop-agent-${rootProject.findProperty('devloop_version') ?: '0.1.0'}.jar")
+def useJbr = (project.findProperty('devloop.jbr') ?: 'false').toString().toBoolean()
+def port = (project.findProperty('devloop.port') ?: '25599').toString()
+def mcVersion = (project.findProperty('devloop.mcVersion') ?: rootProject.findProperty('minecraft_version') ?: '1.21.1').toString()
+
+def watchDirs = [file('build/classes/java/main'), file('build/resources/main')]*.absolutePath.join(File.pathSeparator)
+def agentArgs = ["-javaagent:${agentJar.absolutePath}", "-Ddevloop.port=${port}", "-Ddevloop.watch=${watchDirs}"]
+if (useJbr) agentArgs << '-XX:+AllowEnhancedClassRedefinition'
+
+// run-paper 2.x 使用的 Paper v2 下载接口已下线（410），这里改用 Fill v3 接口自行下载服务端 jar（只下载一次）
+def paperJar = new File(rootProject.projectDir, ".gradle/devloop-paper/paper-${mcVersion}.jar")
+def downloadPaper = tasks.register('devloopDownloadPaper') {
+    group = 'devloop'
+    description = "下载 Paper ${mcVersion} 最新稳定构建（Fill v3 接口）"
+    outputs.file(paperJar)
+    onlyIf { !paperJar.exists() }
+    doLast {
+        def ua = 'jinkra-mc-devloop/0.1 (https://github.com/Jinkra/Jinkra-MC-DevLoop)'
+        def open = { String u ->
+            def c = new URL(u).openConnection()
+            c.setRequestProperty('User-Agent', ua)
+            c.connectTimeout = 30000
+            c.readTimeout = 120000
+            c
+        }
+        def builds = new groovy.json.JsonSlurper().parse(open("https://fill.papermc.io/v3/projects/paper/versions/${mcVersion}/builds").inputStream)
+        def build = builds.find { it.channel == 'STABLE' } ?: builds[0]
+        if (build == null) throw new GradleException("找不到 Paper ${mcVersion} 的构建")
+        def dl = build.downloads['server:default']
+        logger.lifecycle("下载 Paper ${mcVersion} 构建 #${build.id}: ${dl.name}")
+        paperJar.parentFile.mkdirs()
+        def tmp = new File(paperJar.path + '.part')
+        tmp.withOutputStream { os -> open(dl.url).inputStream.withCloseable { os << it } }
+        def sha = java.security.MessageDigest.getInstance('SHA-256').digest(tmp.bytes).encodeHex().toString()
+        if (dl.checksums?.sha256 && sha != dl.checksums.sha256) { tmp.delete(); throw new GradleException('Paper jar 校验失败') }
+        tmp.renameTo(paperJar)
+    }
+}
+
+tasks.named('runServer') { t ->
+    t.dependsOn(downloadPaper)
+    serverJar(paperJar)
+    minecraftVersion(mcVersion)
+    runDirectory = project.file('run')
+    jvmArgs(agentArgs)
+    args('--nogui')
+    if (project.hasProperty('devloopAdapterJar')) pluginJars(project.property('devloopAdapterJar'))
+    if (coreDir.isDirectory() && !project.hasProperty('devloop.agentJar')) t.dependsOn(gradle.includedBuild('devloop-core').task(':jar'))
+    if (useJbr) {
+        t.javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(21)
+            vendor = JvmVendorSpec.JETBRAINS
+        }
+    }
+}
+
+tasks.register('devloopBuild') {
+    group = 'devloop'
+    description = '增量编译类与资源（供 devloop reload 使用）'
+    dependsOn 'classes'
+}

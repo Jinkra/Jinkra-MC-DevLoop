@@ -44,20 +44,17 @@ public final class ControlServer {
     public int port() { return port; }
 
     public void start(int preferredPort, Path sessionFile) throws IOException {
-        InetAddress lo = InetAddress.getLoopbackAddress();
-        try {
-            server = HttpServer.create(new InetSocketAddress(lo, preferredPort), 16);
-        } catch (BindException e) {
-            server = HttpServer.create(new InetSocketAddress(lo, 0), 16);
-        }
-        port = server.getAddress().getPort();
-        server.setExecutor(Executors.newCachedThreadPool(r -> {
-            Thread t = new Thread(r, "DevLoop-HTTP");
-            t.setDaemon(true);
-            return t;
-        }));
-        server.createContext("/", this::handle);
-        server.start();
+        // HttpServer 的分发线程继承“创建者线程”的守护状态：在守护线程里启动它，
+        // 否则游戏崩溃后该线程会让 JVM 无法退出，变成僵尸进程。
+        IOException[] err = new IOException[1];
+        Thread starter = new Thread(() -> {
+            try { startServer(preferredPort); } catch (IOException e) { err[0] = e; }
+        }, "DevLoop-HTTP-Starter");
+        starter.setDaemon(true);
+        starter.start();
+        try { starter.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        if (err[0] != null) throw err[0];
+        if (server == null) throw new IOException("控制接口启动失败");
 
         Map<String, Object> session = new LinkedHashMap<>();
         session.put("port", port);
@@ -68,6 +65,26 @@ public final class ControlServer {
         Files.createDirectories(sessionFile.toAbsolutePath().getParent());
         Files.writeString(sessionFile, Json.write(session), StandardCharsets.UTF_8);
         sessionFile.toFile().deleteOnExit();
+    }
+
+    private void startServer(int preferredPort) throws IOException {
+        // 固定绑定 IPv4 回环地址：NeoForge 等运行配置会让 Java 优先 IPv6，getLoopbackAddress() 会变成 ::1
+        InetAddress lo = InetAddress.getByAddress("localhost", new byte[] {127, 0, 0, 1});
+        HttpServer srv;
+        try {
+            srv = HttpServer.create(new InetSocketAddress(lo, preferredPort), 16);
+        } catch (BindException e) {
+            srv = HttpServer.create(new InetSocketAddress(lo, 0), 16);
+        }
+        port = srv.getAddress().getPort();
+        srv.setExecutor(Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "DevLoop-HTTP");
+            t.setDaemon(true);
+            return t;
+        }));
+        srv.createContext("/", this::handle);
+        srv.start();
+        server = srv;
     }
 
     private void handle(HttpExchange ex) throws IOException {

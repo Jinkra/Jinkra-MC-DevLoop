@@ -1,0 +1,7 @@
+base { archivesName = 'devloop-paper' }
+
+processResources {
+    filteringCharset = 'UTF-8'  // 守护进程使用系统编码（见 gradle.properties），资源展开必须显式按 UTF-8
+    inputs.property 'version', project.version
+    filesMatching('plugin.yml') { expand version: project.version }
+}

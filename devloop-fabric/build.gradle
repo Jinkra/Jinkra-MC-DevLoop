@@ -15,6 +15,12 @@ dependencies {
     modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
 }
 
+// 与加载器无关的公共适配代码（NeoForge / Forge 共用）
+sourceSets.main {
+    java.srcDir rootProject.file('adapter-common/src/main/java')
+    resources.srcDir rootProject.file('adapter-common/src/main/resources')
+}
+
 loom {
     // 适配模组本身不需要运行配置，用 example-fabric 来跑
     runConfigs.configureEach { ideConfigGenerated = false }

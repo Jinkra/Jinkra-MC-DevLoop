@@ -19,14 +19,18 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
+TARGET_PROP = {"type": "string", "enum": ["fabric", "neoforge", "forge", "paper"],
+               "description": "平台（默认见 devloop.json 的 default）"}
+
 TOOLS = [
     {"name": "devloop_status",
      "description": "查看游戏状态：是否运行、加载器/版本、世界、玩家、TPS、客户端屏幕、上次重载结果、热替换能力（增强模式/Mixin agent）。",
-     "inputSchema": {"type": "object", "properties": {}}},
+     "inputSchema": {"type": "object", "properties": {"target": TARGET_PROP}}},
     {"name": "devloop_reload",
      "description": "增量编译模组并热重载到运行中的游戏：替换已加载的类，资源(assets)变化时自动 F3+T，数据(data)变化时自动 /reload。"
                     "返回编译错误（文件/行号）、替换的类、失败原因以及是否需要重启。",
      "inputSchema": {"type": "object", "properties": {
+         "target": TARGET_PROP,
          "build": {"type": "boolean", "default": True, "description": "是否先编译（IDE 已编译时可设 false）"},
          "resources": {"type": "string", "enum": ["auto", "true", "false"], "default": "auto"},
          "data": {"type": "string", "enum": ["auto", "true", "false"], "default": "auto"}}}},
@@ -34,31 +38,37 @@ TOOLS = [
      "description": "在游戏服务器主线程执行一条命令（OP 4 权限），返回命令反馈文本、success 与结果值。"
                     "可用于给物品、放方块、/execute if 断言、/data get 读取状态、/test runall 等。",
      "inputSchema": {"type": "object", "required": ["command"], "properties": {
+         "target": TARGET_PROP,
          "command": {"type": "string", "description": "命令，可带或不带开头的 /"},
          "as": {"type": "string", "description": "执行者：server 或玩家名；默认单人游戏时为该玩家"},
          "waitMs": {"type": "integer", "description": "执行后继续收集异步输出的毫秒数"}}}},
     {"name": "devloop_logs",
      "description": "读取最近的游戏日志（含 DevLoop 事件）。可用 grep 过滤，或用 waitFor 正则等待某条日志出现。",
      "inputSchema": {"type": "object", "properties": {
+         "target": TARGET_PROP,
          "tail": {"type": "integer", "default": 100},
          "grep": {"type": "string"},
          "waitFor": {"type": "string", "description": "正则；从现在开始等待匹配的日志/事件"},
          "timeout": {"type": "integer", "default": 60}}}},
     {"name": "devloop_test",
      "description": "启动独立的无界面 GameTest 服务器运行全部 GameTest，返回每项通过/失败及失败信息（不影响正在运行的游戏）。",
-     "inputSchema": {"type": "object", "properties": {}}},
+     "inputSchema": {"type": "object", "properties": {"target": TARGET_PROP}}},
     {"name": "devloop_start",
      "description": "在后台启动游戏（client 自动进入测试世界 / server 专用服务器），等待就绪后返回状态。",
-     "inputSchema": {"type": "object", "required": ["target"], "properties": {
-         "target": {"type": "string", "enum": ["client", "server"]},
+     "inputSchema": {"type": "object", "required": ["side"], "properties": {
+         "target": TARGET_PROP,
+         "side": {"type": "string", "enum": ["client", "server"]},
          "untilWorld": {"type": "boolean", "default": True, "description": "客户端是否等到进入世界再返回"},
          "timeout": {"type": "integer", "default": 600}}}},
+    {"name": "devloop_targets",
+     "description": "列出可用平台（fabric / neoforge / forge / paper）及各自支持客户端还是服务端。",
+     "inputSchema": {"type": "object", "properties": {"target": TARGET_PROP}}},
     {"name": "devloop_stop",
      "description": "正常关闭运行中的游戏（需要重启时先 stop 再 start）。",
-     "inputSchema": {"type": "object", "properties": {}}},
+     "inputSchema": {"type": "object", "properties": {"target": TARGET_PROP}}},
     {"name": "devloop_screenshot",
      "description": "客户端截图并返回图片，用于检查界面、渲染、贴图效果。",
-     "inputSchema": {"type": "object", "properties": {}}},
+     "inputSchema": {"type": "object", "properties": {"target": TARGET_PROP}}},
 ]
 
 
@@ -69,7 +79,11 @@ class Runner:
         self.remote_python = args.remote_python
         self.project = args.project
 
+    platform = None
+
     def devloop(self, argv, timeout=1800):
+        if self.platform:
+            argv = ["--target", self.platform, *argv]
         if self.remote:
             b64 = base64.b64encode(json.dumps(["--json", *argv]).encode()).decode()
             ps = (f"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $env:PYTHONIOENCODING='utf-8'; $env:DEVLOOP_SOURCE='agent'; "
@@ -100,6 +114,10 @@ class Runner:
 
 
 def call_tool(runner, name, args):
+    if args.get("target"):
+        runner.platform = args["target"]
+    else:
+        runner.platform = None
     if name == "devloop_status":
         return runner.devloop(["status"])
     if name == "devloop_reload":
@@ -133,10 +151,13 @@ def call_tool(runner, name, args):
     if name == "devloop_test":
         return runner.devloop(["test"])
     if name == "devloop_start":
-        argv = ["start", args["target"], "--timeout", str(args.get("timeout", 600))]
-        if args["target"] == "client" and args.get("untilWorld", True):
+        side = args.get("side") or "client"
+        argv = ["start", side, "--timeout", str(args.get("timeout", 600))]
+        if side == "client" and args.get("untilWorld", True):
             argv.append("--until-world")
         return runner.devloop(argv, timeout=int(args.get("timeout", 600)) + 60)
+    if name == "devloop_targets":
+        return runner.devloop(["targets"])
     if name == "devloop_stop":
         return runner.devloop(["stop"])
     if name == "devloop_screenshot":
@@ -179,7 +200,7 @@ def main():
                 "protocolVersion": pv,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "jinkra-mc-devloop", "version": "0.1.0"},
-                "instructions": "Minecraft 模组/插件开发闭环：改代码后调用 devloop_reload；用 devloop_command 在游戏里验证；"
+                "instructions": "Minecraft 模组/插件开发闭环（Fabric / NeoForge / Forge / Paper，用 target 参数选择平台）：改代码后调用 devloop_reload；用 devloop_command 在游戏里验证；"
                                 "用 devloop_logs 查报错；用 devloop_test 跑 GameTest；needsRestart=true 时 stop 再 start。"}})
         elif method == "ping":
             send({"jsonrpc": "2.0", "id": mid, "result": {}})

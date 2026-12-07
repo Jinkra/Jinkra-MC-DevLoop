@@ -1,0 +1,14 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        maven { url = 'https://maven.neoforged.net/releases' }
+    }
+}
+
+rootProject.name = 'jinkra-mc-devloop-neoforge'
+
+// 复用同一个探针（devloop-agent.jar）
+includeBuild('../devloop-core')
+
+include 'devloop-neoforge'
+include 'example-neoforge'

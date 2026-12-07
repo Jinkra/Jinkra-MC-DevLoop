@@ -1,0 +1,67 @@
+// ============================================================================
+// Jinkra MC DevLoop —— Forge (ForgeGradle 6) 接入脚本
+// 在模组的 build.gradle 末尾：  ext.devloopModId = '<你的 modid>'
+//                              apply from: '<路径>/devloop-forge.gradle'
+// 可在 gradle.properties 中配置：devloop.agentJar、devloop.jbr、devloop.world、devloop.port、devloop.background
+// 适配模组需以 jar 形式放在运行时类路径上（Forge 1.21 由类路径发现模组）；示例见 forge/example-forge。
+// ============================================================================
+
+def coreDir = new File(rootProject.projectDir, '../devloop-core')
+def agentJar = project.findProperty('devloop.agentJar') ? file(project.property('devloop.agentJar'))
+        : new File(coreDir, "build/libs/devloop-agent-${rootProject.findProperty('devloop_version') ?: '0.1.0'}.jar")
+def useJbr = (project.findProperty('devloop.jbr') ?: 'false').toString().toBoolean()
+def background = (project.findProperty('devloop.background') ?: 'false').toString().toBoolean()
+def worldName = (project.findProperty('devloop.world') ?: 'devloop').toString()
+def port = (project.findProperty('devloop.port') ?: '25599').toString()
+def modId = project.findProperty('devloopModId') ?: project.name
+
+// Forge 的类与资源合并输出在同一目录，既作为类目录也作为资源目录监视
+def outDir = sourceSets.main.java.destinationDirectory.get().asFile.absolutePath
+def agentArgs = ["-javaagent:${agentJar.absolutePath}", "-Ddevloop.port=${port}", "-Ddevloop.watch=${outDir}",
+                 "-Ddevloop.resources=${outDir}"]
+if (useJbr) agentArgs << '-XX:+AllowEnhancedClassRedefinition'
+agentArgs = agentArgs.collect { it.toString() }  // ForgeGradle 只接受 String，不接受 GString
+
+minecraft {
+    runs {
+        configureEach {
+            property 'forge.logging.console.level', 'info'
+            property 'forge.enabledGameTestNamespaces', modId
+            mods {
+                create(modId.toString()) { source sourceSets.main }
+            }
+        }
+        client {
+            workingDirectory project.file('run')
+            jvmArgs agentArgs
+            if (worldName != 'none') property 'devloop.autoWorld', worldName
+            if (background) property 'devloop.background', 'true'
+            property 'forge.enableGameTest', 'true'
+        }
+        server {
+            workingDirectory project.file('run-server')
+            jvmArgs agentArgs
+            args '--nogui'
+            property 'forge.enableGameTest', 'true'
+        }
+        gameTestServer {
+            workingDirectory project.file('build/gametest')
+        }
+    }
+}
+
+tasks.matching { it.name in ['runClient', 'runServer'] }.configureEach { t ->
+    if (coreDir.isDirectory() && !project.hasProperty('devloop.agentJar')) t.dependsOn(gradle.includedBuild('devloop-core').task(':jar'))
+    if (useJbr) {
+        t.javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(21)
+            vendor = JvmVendorSpec.JETBRAINS
+        }
+    }
+}
+
+tasks.register('devloopBuild') {
+    group = 'devloop'
+    description = '增量编译类与资源（供 devloop reload 使用）'
+    dependsOn 'classes'
+}

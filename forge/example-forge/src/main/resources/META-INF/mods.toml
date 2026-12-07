@@ -1,0 +1,16 @@
+modLoader = "javafml"
+loaderVersion = "[52,)"
+license = "MIT"
+
+[[mods]]
+modId = "example"
+version = "1.0.0"
+displayName = "Jinkra MC DevLoop Example (Forge)"
+description = '''用于验证 DevLoop 热重载的示例模组'''
+
+[[dependencies.example]]
+modId = "forge"
+mandatory = true
+versionRange = "[52,)"
+ordering = "NONE"
+side = "BOTH"

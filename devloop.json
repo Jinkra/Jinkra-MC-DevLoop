@@ -1,6 +1,29 @@
 {
-  "module": "example-fabric",
-  "loader": "fabric",
-  "runDirs": { "client": "run", "server": "run-server" },
-  "gametestReport": "build/gametest/junit.xml"
+  "default": "fabric",
+  "targets": {
+    "fabric": {
+      "dir": ".",
+      "module": "example-fabric",
+      "runDirs": { "client": "run", "server": "run-server" },
+      "test": { "task": "runGametest", "report": "build/gametest/junit.xml" }
+    },
+    "neoforge": {
+      "dir": "neoforge",
+      "module": "example-neoforge",
+      "runDirs": { "client": "run", "server": "run-server" },
+      "test": { "task": "runGameTestServer" }
+    },
+    "forge": {
+      "dir": "forge",
+      "module": "example-forge",
+      "runDirs": { "client": "run", "server": "run-server" },
+      "test": { "task": "runGameTestServer" }
+    },
+    "paper": {
+      "dir": "paper",
+      "module": "example-paper",
+      "runDirs": { "server": "run" },
+      "test": { "task": "test", "junitDir": "build/test-results/test" }
+    }
+  }
 }

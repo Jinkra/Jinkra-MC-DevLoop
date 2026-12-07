@@ -1,0 +1,31 @@
+plugins {
+    id 'java-library'
+    id 'net.minecraftforge.gradle'
+}
+
+base { archivesName = 'devloop-forge' }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+
+// 与加载器无关的公共适配代码
+sourceSets.main {
+    java.srcDir rootProject.file('../adapter-common/src/main/java')
+    resources.srcDir rootProject.file('../adapter-common/src/main/resources')
+}
+
+minecraft {
+    mappings channel: 'official', version: minecraft_version
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+}
+
+// 适配模组以 jar 形式放在运行时类路径上被 Forge 发现，Mixin 配置由 mods.toml 的 [[mixins]] 声明
+jar {
+    manifest { attributes('MixinConfigs': 'devloop.mixins.json') }
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('META-INF/mods.toml') { expand version: project.version }
+}

@@ -1,4 +1,4 @@
-package dev.mcdevloop.fabric;
+package dev.mcdevloop.paper;
 
 import java.util.HashMap;
 import java.util.Map;
