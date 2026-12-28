@@ -529,31 +529,23 @@ class Handler(BaseHTTPRequestHandler):
             self.app.hub.unsubscribe(q)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--project", default=str(HERE.parent))
-    ap.add_argument("--port", type=int, default=25600)
-    ap.add_argument("--no-open", action="store_true")
-    ap.add_argument("--no-register", action="store_true", help="不写 .devloop/ui.json（调试用的第二个实例）")
-    a = ap.parse_args()
-
-    root = dl.find_project(a.project)
+def serve(root, port=25600, open_browser=True, register=True):
     app = App(root)
     Handler.app = app
-    httpd = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     httpd.daemon_threads = True
-    url = f"http://127.0.0.1:{a.port}/"
+    url = f"http://127.0.0.1:{port}/"
     # 让命令行 / MCP 能找到 UI 并上报操作
     info = root / ".devloop" / "ui.json"
-    if not a.no_register:
+    if register:
         info.parent.mkdir(exist_ok=True)
-        info.write_text(json.dumps({"port": a.port}), encoding="utf-8")
+        info.write_text(json.dumps({"port": port}), encoding="utf-8")
 
     for fn in (app.status_loop, app.game_stream_loop, app.watch_loop):
         threading.Thread(target=fn, daemon=True).start()
     app.hub.activity("Jinkra MC DevLoop 控制台已启动", level="success")
     print(f"Jinkra MC DevLoop 控制台: {url}  （关闭此窗口即退出）", flush=True)
-    if not a.no_open:
+    if open_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
         httpd.serve_forever()
@@ -561,10 +553,20 @@ def main():
         pass
     finally:
         try:
-            if not a.no_register:
+            if register:
                 info.unlink()
         except OSError:
             pass
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--project", default=str(HERE.parent))
+    ap.add_argument("--port", type=int, default=25600)
+    ap.add_argument("--no-open", action="store_true")
+    ap.add_argument("--no-register", action="store_true", help="不写 .devloop/ui.json（调试用的第二个实例）")
+    a = ap.parse_args()
+    serve(dl.find_project(a.project), a.port, not a.no_open, not a.no_register)
 
 
 if __name__ == "__main__":
