@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Jinkra MC DevLoop 命令行：编译 → 热重载 → 测试 → 实时状态，供人和 Agent 共用。
 
-示例：
+不带子命令时打开图形控制台。示例：
+  python tools/devloop.py setup                 # 检查环境，缺少 JDK 21 时自动安装
+  python tools/devloop.py init <项目目录>        # 接入已有的模组 / 插件，不改它的 build.gradle
   python tools/devloop.py status
   python tools/devloop.py reload                # 增量编译 + 热替换 + 按需重载资源/数据
   python tools/devloop.py cmd "give @s diamond"  # 在游戏里执行命令并返回输出
@@ -26,6 +28,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 IS_WIN = os.name == "nt"
+HOME = Path(__file__).resolve().parent.parent
 
 
 # ----------------------------------------------------------------------------- 项目与会话
@@ -70,6 +73,16 @@ def load_config(root, target=None):
     cfg.setdefault("runDirs", {"client": "run", "server": "run-server"})
     cfg.setdefault("test", {})
     return cfg
+
+
+def properties(path):
+    out = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = line.split("=", 1)
+                out[key.strip()] = value.strip()
+    return out
 
 
 def build_dir(root, cfg):
@@ -119,7 +132,7 @@ class NotRunning(Exception):
 
 def api(session, method, path, body=None, timeout=300):
     if not session:
-        raise NotRunning("游戏未运行（找不到会话文件）。先执行: devloop start client|server")
+        raise NotRunning("游戏未运行（找不到会话文件）。先执行 start client 或 start server")
     url = f"http://127.0.0.1:{session['port']}{path}"
     data = json.dumps(body or {}).encode("utf-8") if method == "POST" else None
     req = urllib.request.Request(url, data=data, method=method,
@@ -139,7 +152,11 @@ def api(session, method, path, body=None, timeout=300):
 # ----------------------------------------------------------------------------- Gradle
 
 def gradle_cmd(root):
-    return [str(root / "gradlew.bat")] if IS_WIN else [str(root / "gradlew")]
+    script = root / ("gradlew.bat" if IS_WIN else "gradlew")
+    if not script.exists():  # 项目没有自带 Gradle 时用 DevLoop 的
+        script = HOME / script.name
+        return ([str(script)] if IS_WIN else ["sh", str(script)]) + ["-p", str(root)]
+    return [str(script)] if IS_WIN else ["sh", str(script)]
 
 
 COMPILE_ERR = re.compile(r"^(?P<file>.+?\.(?:java|kt)):(?P<line>\d+): (?:error|错误): (?P<msg>.+)$")
@@ -155,8 +172,17 @@ def java_major(home):
         return 0
 
 
+def jdk_version(cfg):
+    return int(cfg.get("jdk") or 21)
+
+
 def find_jdk(cfg):
-    """Gradle 自身与 Loom 需要 JDK 21+：优先 devloop.json 的 javaHome，其次 JAVA_HOME，再搜索常见安装位置。"""
+    """查找运行 Gradle 的 JDK：优先 devloop.json 的 javaHome，其次 JAVA_HOME，再搜索常见安装位置。
+
+    默认只认 21：构建脚本要求 21，更新的版本又可能不被项目的 Gradle 支持。
+    个别项目需要更高版本，由 devloop.json 的 jdk 指定（init 会自动写入）。
+    """
+    wanted = jdk_version(cfg)
     cands = [cfg.get("javaHome"), os.environ.get("JAVA_HOME")]
     bases = []
     if IS_WIN:
@@ -166,12 +192,16 @@ def find_jdk(cfg):
                 bases += [Path(pf) / d for d in ("Eclipse Adoptium", "Java", "Microsoft", "Zulu", "BellSoft", "Amazon Corretto")]
     else:
         bases += [Path("/usr/lib/jvm"), Path("/opt")]
+        mac = Path("/Library/Java/JavaVirtualMachines")
+        if mac.is_dir():
+            cands += [str(d / "Contents" / "Home") for d in mac.iterdir()]
     bases.append(Path.home() / ".jdks")
     for b in bases:
         if b.is_dir():
-            cands += sorted((str(d) for d in b.iterdir() if d.is_dir()), reverse=True)
+            for d in sorted((d for d in b.iterdir() if d.is_dir()), reverse=True):
+                cands += [str(d), str(d / "Contents" / "Home")]
     for c in cands:
-        if c and 21 <= java_major(c):
+        if c and java_major(c) == wanted and any((Path(c) / "bin" / n).exists() for n in ("javac", "javac.exe")):
             return c
     return None
 
@@ -211,14 +241,49 @@ def proxy_args(cfg):
     return args
 
 
-def run_gradle(root, tasks, extra=None, cfg=None, quiet=True):
+def inject_args(cfg):
+    if not cfg.get("inject"):
+        return []
+    import devloop_setup
+    return devloop_setup.inject_args(cfg)
+
+
+def prepare(cfg):
+    """启动、重载和测试前的检查，有问题时返回给用户的说明。"""
+    if not find_jdk(cfg):
+        return {"ok": False, "error": f"没有找到 JDK {jdk_version(cfg)}。先执行 setup，会自动下载安装"}
+    if cfg.get("inject"):
+        import devloop_setup
+        output = devloop_setup.build_jars(cfg["inject"], force=False)
+        if output:
+            return {"ok": False, "error": "DevLoop 适配文件构建失败", "output": output}
+    return None
+
+
+def kill_tree(p):
+    """结束 Gradle 客户端；它断开后守护进程会取消构建并关掉游戏。"""
+    if IS_WIN:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+    else:
+        p.terminate()
+
+
+def run_gradle(root, tasks, extra=None, cfg=None, quiet=True, stop_on=None):
     cfg = cfg or {"dir": "."}
     cmd = gradle_cmd(root) + project_args(root, cfg) + tasks + ["--console=plain"] + (["-q"] if quiet else []) \
-        + proxy_args(cfg) + (extra or [])
+        + proxy_args(cfg) + inject_args(cfg) + (extra or [])
     t0 = time.time()
-    p = subprocess.run(cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       env=gradle_env(cfg or {}))
-    out = (p.stdout or "") + (p.stderr or "")
+    p = subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         text=True, encoding="utf-8", errors="replace", env=gradle_env(cfg or {}))
+    captured = []
+    for line in p.stdout:
+        captured.append(line)
+        if stop_on and stop_on in line:
+            kill_tree(p)
+            break
+    p.stdout.close()
+    p.wait()
+    out = "".join(captured)
     errors = []
     for line in out.splitlines():
         m = COMPILE_ERR.match(line.strip()) or KOTLIN_ERR.match(line.strip())
@@ -249,6 +314,9 @@ def cmd_status(a, root, cfg):
 def cmd_reload(a, root, cfg):
     result = {"ok": True}
     if not a.no_build:
+        problem = prepare(cfg)
+        if problem:
+            return problem
         b = run_gradle(root, [gradle_task(cfg, "devloopBuild")], cfg=cfg)
         b.pop("_all", None)
         result["build"] = b
@@ -330,6 +398,8 @@ def cmd_watch(a, root, cfg):
 
 
 GT_FAILED = re.compile(r"\]: (?:Test )?(?P<name>[\w.:/-]+) failed!? ?(?P<msg>.*)$")
+# 没有测试时 Minecraft 抛出的错误；Forge 之后不会自己退出
+NO_TESTS = "No test functions were given"
 GT_TOTAL = re.compile(r"(\d+) GAME TESTS COMPLETE")
 GT_ALL_PASSED = re.compile(r"All (\d+) required tests passed")
 GT_SOME_FAILED = re.compile(r"(\d+) required tests failed")
@@ -371,6 +441,9 @@ def cmd_test(a, root, cfg):
     t = cfg.get("test") or {}
     if not t.get("task"):
         return {"ok": False, "error": f"平台 {cfg['target']} 未配置测试任务"}
+    problem = prepare(cfg)
+    if problem:
+        return problem
     mdir = module_dir(root, cfg)
     report = mdir / t["report"] if t.get("report") else None
     junit_dir = mdir / t["junitDir"] if t.get("junitDir") else None
@@ -379,7 +452,7 @@ def cmd_test(a, root, cfg):
     if junit_dir and junit_dir.is_dir():
         for f in junit_dir.glob("*.xml"):
             f.unlink()
-    b = run_gradle(root, [gradle_task(cfg, t["task"])], cfg=cfg, quiet=False)
+    b = run_gradle(root, [gradle_task(cfg, t["task"])], cfg=cfg, quiet=False, stop_on=NO_TESTS)
     lines = b.pop("_all", [])
     result = {"ok": b["ok"], "build": {k: b[k] for k in ("ok", "millis", "errors")}}
     tests = None
@@ -391,6 +464,9 @@ def cmd_test(a, root, cfg):
         tests = parse_gametest_log(lines)
     if tests is None:
         result["ok"] = False
+        if b["ok"] or any(NO_TESTS in l for l in lines):
+            result["error"] = "项目里还没有测试"
+            return result
         result["error"] = "未得到测试结果（可能编译失败或测试服务器启动失败）"
         result["output"] = lines[-40:]
         return result
@@ -420,6 +496,22 @@ def cmd_accept_eula(a, root, cfg):
     m.parent.mkdir(parents=True, exist_ok=True)
     m.write_text(f"accepted {time.strftime('%Y-%m-%d %H:%M:%S')}\nhttps://aka.ms/MinecraftEULA\n", encoding="utf-8")
     return {"ok": True, "message": "已记录同意 Minecraft EULA（仅本机）"}
+
+
+def cmd_setup(a, root, cfg):
+    import devloop_setup
+    return devloop_setup.setup(root, cfg)
+
+
+def cmd_ui(a, root, cfg):
+    import devloop_setup
+    import devloop_ui
+    devloop_setup.ensure_jdk(cfg, ask=True)
+    port = getattr(a, "port", 25600)
+    try:
+        devloop_ui.serve(root, port, open_browser=not getattr(a, "no_open", False))
+    except OSError as e:
+        return {"ok": False, "error": f"端口 {port} 无法使用，控制台可能已经打开：http://127.0.0.1:{port}/（{e}）"}
 
 
 def cmd_screenshot(a, root, cfg):
@@ -484,6 +576,9 @@ def launch_detached(cmd, root, log, env):
 
 def cmd_start(a, root, cfg):
     side = a.target
+    problem = prepare(cfg)
+    if problem:
+        return problem
     existing = load_session(root, cfg, side)
     if existing:
         try:
@@ -500,7 +595,7 @@ def cmd_start(a, root, cfg):
             if not eula_marker(root).exists():
                 return {"ok": False, "needsEula": True,
                         "error": "启动服务端前需要同意 Minecraft EULA（https://aka.ms/MinecraftEULA）。"
-                                 "同意后执行: devloop accept-eula"}
+                                 "同意后执行 accept-eula，再重新启动"}
             run_dir.mkdir(parents=True, exist_ok=True)
             eula.write_text("# 由 Jinkra MC DevLoop 按用户的同意写入\neula=true\n", encoding="utf-8")
     (run_dir / ".devloop").mkdir(parents=True, exist_ok=True)
@@ -509,13 +604,14 @@ def cmd_start(a, root, cfg):
         sess.unlink()
     log = run_dir / ".devloop" / "launch.log"
     task = gradle_task(cfg, "runClient" if side == "client" else "runServer")
-    cmd = gradle_cmd(root) + project_args(root, cfg) + [task, "--console=plain"] + proxy_args(cfg)
+    cmd = gradle_cmd(root) + project_args(root, cfg) + [task, "--console=plain"] + proxy_args(cfg) + inject_args(cfg)
     if side == "client" and not getattr(a, "foreground", False):
         cmd.append("-Pdevloop.background=true")  # 窗口不抢焦点、不锁鼠标
     proc = launch_detached(cmd, root, log, gradle_env(cfg))
     result = {"ok": True, "side": side, "pid": proc.pid, "log": str(log)}
     if not a.wait:
         return result
+    print(f"正在启动，首次需要下载游戏和依赖，请耐心等待。日志：{log}", file=sys.stderr, flush=True)
     deadline = time.time() + a.timeout
     while time.time() < deadline:
         if proc.poll() is not None:
@@ -571,7 +667,12 @@ def human(name, r):
                 print("⚠ 部分修改无法热替换，需要重启游戏")
             if rl.get("error"):
                 print("错误:", rl["error"])
-        print("结果:", "✔ 成功" if r.get("ok") else "✗ 失败")
+        if r.get("error"):
+            print("✗", r["error"])
+            for l in r.get("output") or []:
+                print("  " + l)
+        else:
+            print("结果:", "✔ 成功" if r.get("ok") else "✗ 失败")
     elif name == "test" and "tests" in r:
         for t in r["tests"]:
             print(("  ✔ " if t["passed"] else "  ✗ ") + t["name"] + ("" if t["passed"] else f" — {t.get('message', '')}"))
@@ -583,6 +684,30 @@ def human(name, r):
             print("错误:", r.get("error"))
         else:
             print(f"(success={r.get('success')}, result={r.get('result')})")
+    elif name == "setup":
+        if r.get("ok"):
+            print(f"✔ Python {r['python']}")
+            print(f"✔ JDK {r['jdkVersion']}{'（刚刚安装）' if r['jdkInstalled'] else ''}：{r['jdk']}")
+            print(f"✔ Agent 配置{'已生成' if r['mcpCreated'] else '已存在，没有改动'}：{r['mcp']}")
+            print("环境已就绪。")
+        else:
+            print("✗", r.get("error"))
+    elif name == "init" and r.get("ok"):
+        print(f"✔ 已接入 {r['project']}")
+        print(f"  平台：{'、'.join(r['targets'])}")
+        print(f"  新增文件：{'、'.join(r['created'])}（没有修改原有文件）")
+        run = ".\\DevLoop" if IS_WIN else "./devloop.sh"
+        print(f"接下来进入该目录执行 {run} 打开控制台，或执行 {run} start {r['side']}")
+    elif name == "start" and r.get("ok"):
+        print("游戏已经在运行。" if r.get("alreadyRunning") else "✔ 已启动" if "status" in r else "正在启动，日志：" + r["log"])
+    elif name == "accept-eula":
+        print("✔", r["message"])
+    elif name == "stop" and r.get("ok"):
+        print("✔ 正在关闭游戏")
+    elif not r.get("ok", True) and r.get("error"):
+        print("✗", r["error"])
+        for l in r.get("output") or []:
+            print("  " + l)
     elif name == "logs":
         for it in r.get("items", []):
             print_entry(it, False)
@@ -647,7 +772,14 @@ def main(argv=None):
     ap.add_argument("--side", choices=["client", "server"], help="有多个实例时指定连接哪个")
     ap.add_argument("--target", dest="platform", help="平台：fabric / neoforge / forge / paper（默认见 devloop.json）")
     ap.add_argument("--args-b64", help=argparse.SUPPRESS)  # 远程调用时用 base64 传参，避免 shell 转义问题
-    sub = ap.add_subparsers(dest="name", required=True)
+    sub = ap.add_subparsers(dest="name")
+
+    p = sub.add_parser("ui", help="打开图形控制台（不带子命令时的默认动作）")
+    p.add_argument("--port", type=int, default=25600)
+    p.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
+    sub.add_parser("setup", help="检查环境，缺少 JDK 时自动安装，并生成 Agent 用的 .mcp.json")
+    p = sub.add_parser("init", help="接入已有的模组 / 插件项目，不修改它的 build.gradle")
+    p.add_argument("path", help="项目目录")
 
     sub.add_parser("status", help="查看游戏与探针状态")
 
@@ -687,6 +819,15 @@ def main(argv=None):
 
     a = ap.parse_args(argv)
 
+    if a.name == "init":
+        import devloop_setup
+        r = devloop_setup.init(a.path)
+        if r["ok"]:
+            r["side"] = "server" if r["targets"][0].startswith("paper") else "client"
+        print(json.dumps(r, ensure_ascii=False)) if a.json else human("init", r)
+        return 0 if r["ok"] else 1
+    a.name = a.name or "ui"
+
     root = find_project(a.project)
     cfg = load_config(root, a.platform)
     fn = globals()["cmd_" + a.name.replace("-", "_")]
@@ -703,6 +844,8 @@ def main(argv=None):
             ui_report(root, f"{describe_start(a)}失败：游戏未运行", "error")
     except KeyboardInterrupt:
         return 130
+    except (RuntimeError, OSError) as e:
+        r = {"ok": False, "error": str(e)}
     if r is None:
         return 0
     if a.json:
@@ -713,6 +856,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     sys.exit(main())

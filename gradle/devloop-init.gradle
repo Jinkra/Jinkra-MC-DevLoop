@@ -1,0 +1,50 @@
+// ============================================================================
+// Jinkra MC DevLoop —— 初始化脚本
+// 由 devloop 命令以 -I 方式加载，把探针、适配层和运行配置挂到已有项目上，
+// 不需要修改项目自己的 build.gradle。接入方式见 README 的“接入自己的模组或插件”。
+// ============================================================================
+
+initscript {
+    // 项目可能没有使用 run-paper，由这里提供
+    if (gradle.startParameter.projectProperties['devloop.platform'] == 'paper') {
+        repositories {
+            gradlePluginPortal()
+        }
+        dependencies {
+            classpath 'xyz.jpenilla.run-paper:xyz.jpenilla.run-paper.gradle.plugin:2.3.1'
+        }
+    }
+}
+
+def options = gradle.startParameter.projectProperties
+def platform = options['devloop.platform']
+def modulePath = options['devloop.module'] ? ":${options['devloop.module']}".toString() : ':'
+def adapterJar = options['devloop.adapterJar']
+def initLoader = this.class.classLoader
+
+gradle.beforeProject { p ->
+    if (p.path != modulePath || p.gradle.parent != null) return
+    // 在各平台插件自己的 afterEvaluate 之前注册，运行配置才能生效
+    p.afterEvaluate {
+        switch (platform) {
+            case 'fabric':
+                p.dependencies.add('modLocalRuntime', p.files(adapterJar))
+                break
+            case 'neoforge':
+            case 'forge':
+                p.dependencies.add('runtimeOnly', p.files(adapterJar))
+                if (options['devloop.modId']) p.ext.devloopModId = options['devloop.modId']
+                break
+            case 'paper':
+                if (!p.pluginManager.hasPlugin('xyz.jpenilla.run-paper')) {
+                    p.pluginManager.apply(initLoader.loadClass('xyz.jpenilla.runpaper.RunPaperPlugin'))
+                }
+                p.ext.devloopAdapterJar = p.file(adapterJar)
+                def api = p.configurations.collectMany { it.dependencies }.find { it.name in ['paper-api', 'spigot-api', 'dev-bundle'] && it.version }
+                def version = api == null ? null : (api.version =~ /^\d+(\.\d+)+/)
+                if (version && !p.hasProperty('devloop.mcVersion')) p.ext['devloop.mcVersion'] = version[0][0]
+                break
+        }
+        p.apply from: new File(options['devloop.home'].toString(), "gradle/devloop-${platform}.gradle")
+    }
+}

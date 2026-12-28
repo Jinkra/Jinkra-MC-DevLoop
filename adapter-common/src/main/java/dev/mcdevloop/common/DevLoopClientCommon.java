@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -67,6 +68,14 @@ public final class DevLoopClientCommon {
 
     /** -Ddevloop.autoWorld=<存档名>：启动后自动进入（不存在则创建超平坦创造测试世界）。 */
     public static void onScreenInit(Minecraft mc, Screen screen) {
+        // 全新的运行目录会先停在无障碍欢迎页，进不了标题画面
+        if (AgentBridge.available() && screen instanceof AccessibilityOnboardingScreen) {
+            mc.execute(() -> {
+                mc.options.onboardingAccessibilityFinished();
+                mc.setScreen(new TitleScreen());
+            });
+            return;
+        }
         String autoWorld = System.getProperty("devloop.autoWorld");
         if (autoWorld == null || autoWorld.isBlank()) return;
         if (!autoWorldDone && screen instanceof TitleScreen) {
